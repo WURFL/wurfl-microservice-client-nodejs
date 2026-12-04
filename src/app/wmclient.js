@@ -17,8 +17,13 @@
 const model = require('./model');
 const LRU = require('./cache');
 const http = require('./http');
+const crypto = require('crypto');
 const CACHE_TYPE_HEADERS = 'ua-cache'
 const CACHE_TYPE_DEVICE_ID = 'dId-cache'
+const API_VERSION = '3.4.0'
+// Sent in the User-Agent header of every request, so that the server can tell which client it is talking to
+const CLIENT_USER_AGENT = 'nodejs-wmclient-api-' + API_VERSION
+const DEFAULT_HTTP_TIMEOUT = 10000 // milliseconds
 
 
 /**
@@ -33,7 +38,8 @@ function WmClient(scheme, host, port, baseURI) {
     this.scheme = scheme
     this.host = host
     this.port = port
-    this.baseURI = baseURI
+    // baseURI is optional: an undefined or null value means no extra path
+    this.baseURI = isUndefinedOrNull(baseURI) ? '' : baseURI
     this.importantHeaders
     this.virtualCaps = []
     this.staticCaps = []
@@ -41,9 +47,15 @@ function WmClient(scheme, host, port, baseURI) {
     this.reqStaticCaps = []
     this.uaCache = undefined
     this.devIdCache = undefined
-    this.httpTimeout = 10000;
+    this.httpTimeout = DEFAULT_HTTP_TIMEOUT;
     this.deviceMakesMap = {}
     this.deviceOsVerMap = {}
+    // Cache statistics (see getCacheStats)
+    this.userAgentCacheHits = 0
+    this.userAgentCacheMisses = 0
+    this.deviceIdCacheHits = 0
+    this.deviceIdCacheMisses = 0
+    this.lastResetTimestamp = nowInSeconds()
 }
 
 /**
@@ -86,7 +98,9 @@ WmClient.prototype.createPath = function (path) {
  * @return {string} the full URL
  */
 WmClient.prototype.createFullUrl = function (path) {
-    return this.scheme + '//' + this.host + ':' + this.port + this.createPath(path)
+    // The port is optional: without it the ':' separator is left out too
+    const port = isUndefinedOrNull(this.port) || this.port === '' ? '' : ':' + this.port
+    return this.scheme + '//' + this.host + port + this.createPath(path)
 }
 
 /**
@@ -96,7 +110,7 @@ WmClient.prototype.createFullUrl = function (path) {
 WmClient.prototype.getInfo = async function () {
 
     let full_url = this.createFullUrl('/v2/getinfo/json')
-    let info = parseInfo(await http.get(full_url, this.httpTimeout))
+    let info = parseInfo(await http.get(full_url, this.httpTimeout, CLIENT_USER_AGENT))
     this.clearCachesIfNeeded(info.ltime)
     return info
 }
@@ -105,11 +119,15 @@ WmClient.prototype.getInfo = async function () {
  * Creates a WMClient
  * @param scheme {string} protocol scheme (http or https)
  * @param host {string} IP of the WURFL Microservice server
- * @param port {string} port number of the WURFL Microservice server
- * @param baseURI {string} additional part of the path (if any)
+ * @param port {string} port number of the WURFL Microservice server (optional: without it the scheme default is used)
+ * @param baseURI {string} additional part of the path (optional)
  * @return {WmClient} the client object to use for accessing WM server
  */
 async function create(scheme, host, port, baseURI) {
+    // Without a host the URL would be read in a different way (http:///v2/getinfo/json has the host "v2")
+    if (isUndefinedOrNull(host) || host === '') {
+        throw new Error('Invalid URL: the host is empty')
+    }
     let sc = scheme
     if (scheme.length > 0) {
         sc = scheme
@@ -118,7 +136,7 @@ async function create(scheme, host, port, baseURI) {
         }
 
 
-        if (!endsWith(sc, ":")) {
+        if (!sc.endsWith(":")) {
             sc += ":"
         }
     } else {
@@ -136,10 +154,11 @@ async function create(scheme, host, port, baseURI) {
 }
 
 const checkData = (jsonInfoData) => {
+    // A server may expose only static or only virtual capabilities, but not none at all
     return jsonInfoData.wmVersion.length > 0 &&
         jsonInfoData.wurflAPIVersion.length > 0 &&
         jsonInfoData.wurflInfo.length > 0 &&
-        jsonInfoData.staticCaps.length > 0;
+        (jsonInfoData.staticCaps.length > 0 || jsonInfoData.virtualCaps.length > 0);
 }
 
 /**
@@ -232,16 +251,24 @@ WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
 
 /**
  * lookupRequest - detects a device and returns its data in JSON format
- * @param nodeReq {http.IncomingMessage|Request} an HTTP request: a Node.js request (headers object with
- * lowercase names) or a Fetch API Request (Bun, Deno, edge runtimes), whose headers is a Headers object
+ * @param nodeReq {http.IncomingMessage|Request|Object} an HTTP request: a Node.js request (headers object with
+ * lowercase names) or a Fetch API Request (Bun, Deno, edge runtimes), whose headers is a Headers object.
+ * A plain object of headers is accepted too, see lookupHeaders.
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
 WmClient.prototype.lookupRequest = async function (nodeReq) {
-    const headers = nodeReq.headers
-    const getHeader = typeof headers.get === 'function'
-        ? (name) => headers.get(name)
-        : (name) => headers[name.toLowerCase()]
-    // copy headers
+    return this.lookupHeaders(isUndefinedOrNull(nodeReq.headers) ? nodeReq : nodeReq.headers)
+}
+
+/**
+ * lookupHeaders - detects a device from a map of HTTP headers and returns its data in JSON format
+ * @param headers {Object|Headers} header names and values. Names are matched case-insensitively, and only the
+ * ones the server uses for detection (see importantHeaders) are sent.
+ * @return {JSONDeviceData} a structure with the device information and capabilities
+ */
+WmClient.prototype.lookupHeaders = async function (headers) {
+    const getHeader = headerGetter(headers)
+    // copy the headers the server needs
     let lookupHeaders = {};
     for (let i = 0; i < this.importantHeaders.length; i++) {
         let name = this.importantHeaders[i]
@@ -272,6 +299,11 @@ WmClient.prototype.hasVirtualCapability = function (vcapName) {
     return this.virtualCaps.indexOf(vcapName) !== -1
 };
 
+/**
+ * getCapabilityCount - returns the number of capabilities of a device
+ * @param device {JSONDeviceData} a device returned by one of the lookup functions
+ * @return {number} the number of capabilities, or 0 if the device is undefined or has no capabilities
+ */
 WmClient.prototype.getCapabilityCount = function (device) {
     if (isUndefinedOrNull(device) || (isUndefinedOrNull(device.capabilities))) {
         return 0;
@@ -315,7 +347,7 @@ WmClient.prototype.getDeviceMakesMap = async function () {
     }
 
     let fullUrl = client.createFullUrl('/v2/alldevices/json')
-    let allDevices = await http.get(fullUrl, client.httpTimeout)
+    let allDevices = await http.get(fullUrl, client.httpTimeout, CLIENT_USER_AGENT)
 
     let deviceMakesMap = {}
     for (let i = 0; i < allDevices.length; i++) {
@@ -372,7 +404,7 @@ WmClient.prototype.getDeviceOsVerMap = async function () {
     }
 
     let fullUrl = client.createFullUrl('/v2/alldeviceosversions/json')
-    const allDevices = await http.get(fullUrl, client.httpTimeout)
+    const allDevices = await http.get(fullUrl, client.httpTimeout, CLIENT_USER_AGENT)
     let deviceOsVerMap = {};
     for (let i = 0; i < allDevices.length; i++) {
         let os = allDevices[i].device_os
@@ -392,28 +424,23 @@ WmClient.prototype.getDeviceOsVerMap = async function () {
 // for internal use only
 WmClient.prototype.genericRequest = async function (method, path, reqData, parseCb, cacheType) {
 
-    let device = null
-    let cacheKey = null
-    // If the caller function uses a cache, try a cache lookup
-    if (!isUndefinedOrNull(cacheType)) {
-        cacheKey = this.getUserAgentCacheKey(reqData.lookup_headers)
-        if (cacheType === CACHE_TYPE_HEADERS && !isUndefinedOrNull(this.uaCache)) {
-            device = this.uaCache.get(cacheKey)
-        } else if (cacheType === CACHE_TYPE_DEVICE_ID && !isUndefinedOrNull(this.devIdCache)) {
-            cacheKey = reqData.wurfl_id
-            device = this.devIdCache.get(reqData.wurfl_id)
-        }
-
-        // cache has found a matching device, pass it to callback
-        if (device != null && !isUndefinedOrNull(device)) {
-            return device
+    // Only lookups use a cache (cacheType is undefined for the other requests, and so is the cache)
+    const cache = this.getCache(cacheType)
+    let cacheKey
+    if (!isUndefinedOrNull(cache)) {
+        // User-Agent based lookups are cached by their headers, device ID lookups by the requested ID
+        cacheKey = cacheType === CACHE_TYPE_HEADERS ? this.getUserAgentCacheKey(reqData.lookup_headers) : reqData.wurfl_id
+        const cachedDevice = cache.get(cacheKey)
+        if (!isUndefinedOrNull(cachedDevice)) {
+            this.countCacheAccess(cacheType, true)
+            return cachedDevice
         }
     }
     let result
     if (method === 'GET') {
-        result = parseCb(await http.get(this.createFullUrl(path), this.httpTimeout))
+        result = parseCb(await http.get(this.createFullUrl(path), this.httpTimeout, CLIENT_USER_AGENT))
     } else if (method === 'POST') {
-        result = parseCb(await http.post(this.createFullUrl(path), reqData, this.httpTimeout))
+        result = parseCb(await http.post(this.createFullUrl(path), reqData, this.httpTimeout, CLIENT_USER_AGENT))
     }
     // The server reports errors as a normal HTTP 200 response with an error message: throw it
     // for every lookup, before anything is cached.
@@ -421,6 +448,9 @@ WmClient.prototype.genericRequest = async function (method, path, reqData, parse
         throw new Error(result.error)
     }
     this.addToCache(cacheType, cacheKey, result)
+    if (!isUndefinedOrNull(cache)) {
+        this.countCacheAccess(cacheType, false)
+    }
     return result
 }
 
@@ -429,11 +459,11 @@ WmClient.prototype.genericRequest = async function (method, path, reqData, parse
  * @return {string} this client API version
  */
 WmClient.prototype.getApiVersion = () => {
-    return '3.3.0'
+    return API_VERSION
 }
 
 /**
- * Clears the client caches
+ * Clears the client caches. The cache statistics are reset too (see getCacheStats).
  */
 WmClient.prototype.clearCaches = function () {
     if (!isUndefinedOrNull(this.uaCache)) {
@@ -446,18 +476,72 @@ WmClient.prototype.clearCaches = function () {
 
     this.deviceMakesMap = {}
     this.deviceOsVerMap = {}
+    this.resetCacheStats()
 };
 
 WmClient.prototype.safePut = function (cacheType, ckey, cvalue) {
-    if (cacheType === CACHE_TYPE_HEADERS && !isUndefinedOrNull(this.uaCache)) {
-        this.uaCache.set(ckey, cvalue)
-        return;
-    }
-
-    if (cacheType === CACHE_TYPE_DEVICE_ID && !isUndefinedOrNull(this.devIdCache)) {
-        this.devIdCache.set(ckey, cvalue)
+    const cache = this.getCache(cacheType)
+    if (!isUndefinedOrNull(cache)) {
+        cache.set(ckey, cvalue)
     }
 };
+
+// internal use only: returns the cache used by the given cache type (undefined if it has none or is not enabled)
+WmClient.prototype.getCache = function (cacheType) {
+    if (cacheType === CACHE_TYPE_HEADERS) {
+        return this.uaCache
+    }
+    if (cacheType === CACHE_TYPE_DEVICE_ID) {
+        return this.devIdCache
+    }
+    return undefined
+}
+
+// internal use only: counts a cache hit or miss for the cache statistics
+WmClient.prototype.countCacheAccess = function (cacheType, hit) {
+    const prefix = cacheType === CACHE_TYPE_HEADERS ? 'userAgentCache' : 'deviceIdCache'
+    this[prefix + (hit ? 'Hits' : 'Misses')]++
+}
+
+/**
+ * getCacheStats - returns how many lookups were served by the caches (hits) and how many had to ask the
+ * server (misses), for the user-agent cache and for the device ID cache, since the statistics were last reset.
+ * They are reset by resetCacheStats() and by clearCaches(), which runs when the server data changes.
+ * @return {{userAgentCacheHits: number, userAgentCacheMisses: number, deviceIdCacheHits: number,
+ * deviceIdCacheMisses: number, lastResetTimestamp: number}} the counters, and the time of the last reset
+ * as a Unix timestamp in seconds
+ */
+WmClient.prototype.getCacheStats = function () {
+    return {
+        userAgentCacheHits: this.userAgentCacheHits,
+        userAgentCacheMisses: this.userAgentCacheMisses,
+        deviceIdCacheHits: this.deviceIdCacheHits,
+        deviceIdCacheMisses: this.deviceIdCacheMisses,
+        lastResetTimestamp: this.lastResetTimestamp,
+    }
+}
+
+/**
+ * resetCacheStats - sets the cache statistics to zero. The cached devices are not removed (see clearCaches).
+ */
+WmClient.prototype.resetCacheStats = function () {
+    this.userAgentCacheHits = 0
+    this.userAgentCacheMisses = 0
+    this.deviceIdCacheHits = 0
+    this.deviceIdCacheMisses = 0
+    this.lastResetTimestamp = nowInSeconds()
+}
+
+/**
+ * getActualCacheSizes - returns the number of entries in the caches
+ * @return {number[]} the size of the device ID cache, then the size of the user-agent cache
+ * (0 when the caches are not enabled, see setCacheSize)
+ */
+WmClient.prototype.getActualCacheSizes = function () {
+    const deviceIdCacheSize = isUndefinedOrNull(this.devIdCache) ? 0 : this.devIdCache.itemCount
+    const userAgentCacheSize = isUndefinedOrNull(this.uaCache) ? 0 : this.uaCache.itemCount
+    return [deviceIdCacheSize, userAgentCacheSize]
+}
 
 /**
  * setCacheSize : set UA cache size
@@ -470,8 +554,9 @@ WmClient.prototype.setCacheSize = function (uaMaxEntries) {
 
 // internal use only
 function parseInfo(data) {
-    let static_caps = data.static_caps === null ? [] : data.static_caps
-    let virtual_caps = data.virtual_caps === null ? [] : data.virtual_caps
+    // The server may send null, or omit the field, when it has no capabilities of that kind
+    let static_caps = isUndefinedOrNull(data.static_caps) ? [] : data.static_caps
+    let virtual_caps = isUndefinedOrNull(data.virtual_caps) ? [] : data.virtual_caps
     let info = new model.JSONInfoData(
         data.wurfl_api_version,
         data.wurfl_info,
@@ -497,8 +582,22 @@ function parseDevice(data) {
         data.ltime)
 }
 
-function endsWith(text, needle) {
-    return text.indexOf(needle, text.length - needle.length) !== -1;
+// internal use only: returns a function that reads a header value by name, ignoring the case of the names.
+// headers can be a plain object (e.g. the headers of a Node.js request) or a Fetch API Headers object.
+function headerGetter(headers) {
+    if (typeof headers.get === 'function') {
+        return (name) => headers.get(name)
+    }
+    const lowerCaseHeaders = {}
+    for (const name of Object.keys(headers)) {
+        lowerCaseHeaders[name.toLowerCase()] = headers[name]
+    }
+    return (name) => lowerCaseHeaders[name.toLowerCase()]
+}
+
+// internal use only: the current time as a Unix timestamp in seconds
+function nowInSeconds() {
+    return Math.floor(Date.now() / 1000)
 }
 
 /**
@@ -510,6 +609,7 @@ function isUndefinedOrNull(value) {
     return (typeof value === "undefined" || value == null)
 }
 
+// The key is a hash of the header values: it has a fixed size, however long the headers are
 WmClient.prototype.getUserAgentCacheKey = function (headers) {
     let cacheKey = ''
     let h_name = ''
@@ -520,7 +620,7 @@ WmClient.prototype.getUserAgentCacheKey = function (headers) {
             cacheKey += h_val
         }
     }
-    return cacheKey
+    return crypto.createHash('sha256').update(cacheKey).digest('hex')
 }
 
 // internal use only: invokes clear cache only if the given timestamp (as int number) is different from the one stored in the client
@@ -540,22 +640,20 @@ WmClient.prototype.clearCachesIfNeeded = function (ltime) {
 WmClient.prototype.addToCache = function (cacheType, cacheKey, result) {
     // Clear cache if last load time of wurfl.xml on server has changed
     this.clearCachesIfNeeded(result.ltime)
-    if (cacheType === CACHE_TYPE_HEADERS) {
+    // The key is the one used for the cache lookup: the headers hash, or the requested device ID
+    if (!isUndefinedOrNull(cacheKey)) {
         this.safePut(cacheType, cacheKey, result)
-    } else if (cacheType === CACHE_TYPE_DEVICE_ID) {
-        this.safePut(cacheType, result.capabilities['wurfl_id'], result)
     }
 }
 
 /**
- * SetHTTPTimeout sets the connection and transfer timeouts for this client in milliseconds.
- * This function does not allow values under 10000 milliseconds.
+ * SetHTTPTimeout sets the timeout of every request of this client, in milliseconds.
+ * Anything but a positive integer number (zero, a negative number, a string...) is not a valid timeout:
+ * the default of 10000 milliseconds is used instead.
  * @param timeout {int} timeout in milliseconds
  */
 WmClient.prototype.setHTTPTimeout = function (timeout) {
-    if (!isUndefinedOrNull(timeout) && timeout >= 10000) {
-        this.httpTimeout = timeout
-    }
+    this.httpTimeout = Number.isInteger(timeout) && timeout > 0 ? timeout : DEFAULT_HTTP_TIMEOUT
 }
 
 module.exports.create = create;

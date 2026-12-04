@@ -19,6 +19,10 @@ function resetStub() {
         delayMs: 0,
         // Send the headers and part of the body, then wait this long before the rest.
         stallBodyMs: 0,
+        // Replaces the getinfo answer when set
+        info: null,
+        // User-Agent header of every request received
+        userAgents: [],
     }
 }
 
@@ -45,8 +49,8 @@ function serverError() {
     return { apiVersion: '2.20.0', capabilities: null, error: 'Error unmarshalling json request body', mtime: 1793400000, ltime: stub.ltime }
 }
 
-const routes = {
-    'GET /v2/getinfo/json': () => ({
+function defaultInfo() {
+    return {
         wurfl_api_version: '1.13.3.0',
         wurfl_info: 'Root:/data/wurfl.zip:for API 1.13.3.0, db.scientiamobile.com - 2026-10-28 10:00:00',
         wm_version: '2.4.0',
@@ -54,7 +58,11 @@ const routes = {
         static_caps: ['brand_name', 'model_name'],
         virtual_caps: ['form_factor', 'is_robot'],
         ltime: stub.ltime,
-    }),
+    }
+}
+
+const routes = {
+    'GET /v2/getinfo/json': () => stub.info || defaultInfo(),
     'POST /v2/lookuprequest/json': (body) => isBadUA(body) ? serverError() : device('samsung_sm_s928b_ver1'),
     'POST /v2/lookupuseragent/json': (body) => isBadUA(body) ? serverError() : device('samsung_sm_s928b_ver1'),
     'POST /v2/lookupdeviceid/json': (body) => {
@@ -84,6 +92,7 @@ beforeAll(async () => {
         req.on('end', () => {
             const key = `${req.method} ${req.url}`
             stub.calls[key] = (stub.calls[key] || 0) + 1
+            stub.userAgents.push(req.headers['user-agent'])
             const body = raw ? JSON.parse(raw) : undefined
             if (body) {
                 stub.bodies.push(body)
@@ -168,7 +177,7 @@ describe('lookupRequest', () => {
         client.setRequestedVirtualCapabilities(['form_factor'])
         await client.lookupUserAgent(UA)
         expect(stub.bodies[0].requested_caps).toEqual(['brand_name'])
-        expect(stub.bodies[0].requested_vCaps).toEqual(['form_factor'])
+        expect(stub.bodies[0].requested_vcaps).toEqual(['form_factor'])
     })
 })
 
@@ -177,7 +186,7 @@ describe('errors and timeouts', () => {
         const client = await create()
         stub.fail = true
         const error = await client.lookupUserAgent(UA).catch((e) => e)
-        expect(error.message).toBe('Request failed with status code 500')
+        expect(error.message).toContain('Request failed with status code 500')
         expect(error.response.status).toBe(500)
         expect(error.response.data).toEqual({ error: 'stub failure' })
     })
@@ -187,7 +196,7 @@ describe('errors and timeouts', () => {
         client.httpTimeout = 50
         stub.delayMs = 500
         const error = await client.lookupUserAgent(UA).catch((e) => e)
-        expect(error.message).toBe('timeout of 50ms exceeded')
+        expect(error.message).toContain('timeout of 50ms exceeded')
         expect(error.code).toBe('ECONNABORTED')
     })
 
@@ -196,16 +205,8 @@ describe('errors and timeouts', () => {
         client.httpTimeout = 50
         stub.stallBodyMs = 500
         const error = await client.lookupUserAgent(UA).catch((e) => e)
-        expect(error.message).toBe('timeout of 50ms exceeded')
+        expect(error.message).toContain('timeout of 50ms exceeded')
         expect(error.code).toBe('ECONNABORTED')
-    })
-
-    test('setHTTPTimeout ignores values under 10000ms', async () => {
-        const client = await create()
-        client.setHTTPTimeout(500)
-        expect(client.httpTimeout).toBe(10000)
-        client.setHTTPTimeout(15000)
-        expect(client.httpTimeout).toBe(15000)
     })
 })
 
@@ -300,6 +301,111 @@ describe('caches', () => {
         const client = await create()
         stub.fail = true
         await expect(client.getAllDeviceMakes()).rejects.toThrow('status code 500')
+    })
+})
+
+describe('create accepts servers that expose only virtual capabilities', () => {
+    test('static_caps null and virtual caps present', async () => {
+        stub.info = { ...defaultInfo(), static_caps: null }
+        const client = await create()
+        expect(client.staticCaps).toEqual([])
+        expect(client.virtualCaps).toEqual(['form_factor', 'is_robot'])
+    })
+
+    test('static_caps field missing and virtual caps present (no TypeError)', async () => {
+        const info = defaultInfo()
+        delete info.static_caps
+        stub.info = info
+        const client = await create()
+        expect(client.virtualCaps).toEqual(['form_factor', 'is_robot'])
+    })
+
+    test('static caps present and virtual_caps field missing', async () => {
+        const info = defaultInfo()
+        delete info.virtual_caps
+        stub.info = info
+        const client = await create()
+        expect(client.staticCaps).toEqual(['brand_name', 'model_name'])
+    })
+
+    test('a server with no capabilities at all is still rejected', async () => {
+        stub.info = { ...defaultInfo(), static_caps: null, virtual_caps: null }
+        await expect(create()).rejects.toThrow('server returned invalid or empty data')
+    })
+})
+
+describe('setHTTPTimeout', () => {
+    test('stores 500 ms', async () => {
+        const client = await create()
+        client.setHTTPTimeout(500)
+        expect(client.httpTimeout).toBe(500)
+    })
+
+    test('a 300 ms timeout aborts a 1 s answer', async () => {
+        const client = await create()
+        client.setHTTPTimeout(300)
+        stub.delayMs = 1000
+        await expect(client.lookupUserAgent('x')).rejects.toThrow(/timeout|aborted/i)
+    })
+
+    // JavaScript callers may pass a string (e.g. read from an env var). Only numbers are valid timeouts:
+    // any string, numeric or not, is an invalid value and resets the timeout to the default, like zero or a negative number.
+    test.each(['500', '15000', 'abc', ''])('the string %p is invalid and resets the timeout to the default', async (value) => {
+        const client = await create()
+        client.setHTTPTimeout(20000)
+        expect(client.httpTimeout).toBe(20000)
+        client.setHTTPTimeout(value)
+        expect(client.httpTimeout).toBe(10000)
+    })
+
+    test('a string timeout never reaches fetch: lookups still work (no AbortSignal TypeError)', async () => {
+        const client = await create()
+        client.setHTTPTimeout('15000')
+        expect(typeof client.httpTimeout).toBe('number')
+        await expect(client.lookupUserAgent('x')).resolves.toBeDefined()
+    })
+
+    // zero or a negative number resets the timeout to the default instead of being ignored
+    test('zero and negative values reset the timeout to the default (10 s)', async () => {
+        const client = await create()
+        client.setHTTPTimeout(500)
+        expect(client.httpTimeout).toBe(500)
+        client.setHTTPTimeout(0)
+        expect(client.httpTimeout).toBe(10000)
+        client.setHTTPTimeout(500)
+        client.setHTTPTimeout(-5)
+        expect(client.httpTimeout).toBe(10000)
+    })
+})
+
+describe('client identification in the User-Agent header', () => {
+    // lookup (POST) requests identify the client; the getinfo GET is not checked
+    test('lookup requests carry a wmclient User-Agent, not the fetch default', async () => {
+        const client = await create()
+        stub.userAgents.length = 0 // forget the getinfo call made by create()
+        await client.lookupUserAgent('x')
+        expect(stub.userAgents).toHaveLength(1)
+        expect(stub.userAgents[0]).toMatch(/wmclient/i)
+        expect(stub.userAgents[0]).toContain(client.getApiVersion())
+    })
+})
+
+describe('error messages', () => {
+    test('an HTTP error message names the endpoint that failed', async () => {
+        const client = await create()
+        stub.fail = true
+        await expect(client.lookupUserAgent('x')).rejects.toThrow(/lookupuseragent/)
+    })
+
+    test('an unreachable server error names the endpoint and keeps the cause', async () => {
+        const unused = http.createServer()
+        await new Promise((resolve) => unused.listen(0, '127.0.0.1', resolve))
+        const closedPort = String(unused.address().port)
+        await new Promise((resolve) => unused.close(resolve))
+        const err = await wmClient.create('http:', '127.0.0.1', closedPort, '').catch((e) => e)
+        expect(err).toBeInstanceOf(Error)
+        expect(err.message).toMatch(/getinfo/)
+        expect(err.message).toMatch(/ECONNREFUSED/)
     })
 })
 

@@ -1,3 +1,28 @@
+3.4.0 - Dec 2026
+------------------------------------
+Possible breaking changes:
+- Error messages start with the request that failed, e.g. "GET /v2/getinfo/json: connect ECONNREFUSED ...", so code
+  that compares an error message exactly must be updated (the same applies to "timeout of Nms exceeded")
+- setHTTPTimeout() applies any positive integer number of milliseconds (it used to ignore values under 10000);
+  zero, negative numbers, undefined, null and strings set the default of 10000 milliseconds (they used to leave the
+  current timeout unchanged, and a numeric string was stored and made the next request fail)
+- The user-agent cache key is a SHA-256 hash of the header values, not the raw header text: code that reads
+  uaCache or devIdCache directly with a User-Agent as key, or uses getUserAgentCacheKey(), is affected
+- getAllDevicesForMake(): modelName and marketingName are empty strings, not undefined, for devices that have none
+- create() throws "Invalid URL: the host is empty" when the host is undefined or empty
+- Requests send a User-Agent header that identifies the client (nodejs-wmclient-api-<version>)
+
+Other changes:
+- Servers that expose only virtual (or only static) capabilities are accepted by create()
+- create() works without the baseURI argument, and an empty port is left out of the URL
+- Added getCacheStats(), resetCacheStats() and getActualCacheSizes(); clearCaches() also resets the cache statistics
+- Added lookupHeaders(), which takes a plain object of headers (names are case-insensitive); lookupRequest() accepts
+  such an object too
+- Device ID lookups no longer build a user-agent cache key, and their cache entries use the requested device ID
+- The request body field for the virtual capabilities is named requested_vcaps, as in the server API
+- Documented getCapabilityCount()
+- Removed the unused mocha and chai dev dependencies
+
 3.3.0 - Nov 2026
 ------------------------------------
 - No runtime dependencies: removed the unused unirest (and the deprecated request and form-data 0.2 it pulled in),
