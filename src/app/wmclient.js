@@ -136,7 +136,7 @@ async function create(scheme, host, port, baseURI) {
         }
 
 
-        if (!endsWith(sc, ":")) {
+        if (!sc.endsWith(":")) {
             sc += ":"
         }
     } else {
@@ -299,6 +299,11 @@ WmClient.prototype.hasVirtualCapability = function (vcapName) {
     return this.virtualCaps.indexOf(vcapName) !== -1
 };
 
+/**
+ * getCapabilityCount - returns the number of capabilities of a device
+ * @param device {JSONDeviceData} a device returned by one of the lookup functions
+ * @return {number} the number of capabilities, or 0 if the device is undefined or has no capabilities
+ */
 WmClient.prototype.getCapabilityCount = function (device) {
     if (isUndefinedOrNull(device) || (isUndefinedOrNull(device.capabilities))) {
         return 0;
@@ -593,10 +598,6 @@ function headerGetter(headers) {
 // internal use only: the current time as a Unix timestamp in seconds
 function nowInSeconds() {
     return Math.floor(Date.now() / 1000)
-}
-
-function endsWith(text, needle) {
-    return text.indexOf(needle, text.length - needle.length) !== -1;
 }
 
 /**

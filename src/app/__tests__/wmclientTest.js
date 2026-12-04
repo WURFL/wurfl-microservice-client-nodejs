@@ -607,6 +607,19 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
         })
     })
 
+    describe('device makes and models', () => {
+        // The server leaves marketing_name out when a device has none: it must be an empty string, not undefined
+        test('marketingName is always a string, empty when the device has none', async () => {
+            const client = await createLiveClient()
+            const devices = await client.getAllDevicesForMake('Apple')
+            expect(devices.length).toBeGreaterThan(0)
+            for (const device of devices) {
+                expect(typeof device.modelName).toBe('string')
+                expect(typeof device.marketingName).toBe('string')
+            }
+        })
+    })
+
     describe('caching design', () => {
         test('cache keys are fixed-size (hashed), not the raw header text', async () => {
             const client = await createLiveClient()

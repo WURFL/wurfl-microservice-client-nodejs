@@ -226,6 +226,16 @@ A failed request rejects with an `Error`: `error.message` starts with the reques
 `GET /v2/getinfo/json: connect ECONNREFUSED 127.0.0.1:8080`, and for an
 HTTP error status `error.response` holds `status`, `statusText` and `data`.
 
+## Counting the capabilities of a device
+
+`getCapabilityCount(device)` returns how many capabilities a detected device has, or 0 if the device is
+`undefined` or has no capabilities:
+
+```javascript
+const device = await client.lookupUserAgent(userAgent)
+console.log(client.getCapabilityCount(device))
+```
+
 ## Detecting from a map of headers
 
 `lookupHeaders()` takes a plain object of HTTP headers. Header names are matched without regard to case,

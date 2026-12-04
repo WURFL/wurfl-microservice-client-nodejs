@@ -9,6 +9,7 @@
   such an object too
 - Requests send a User-Agent header that identifies the client (nodejs-wmclient-api-<version>)
 - The user-agent cache key is a hash of the header values (fixed size), and device ID lookups no longer build one
+- getAllDevicesForMake(): marketingName is an empty string, not undefined, for devices that have none
 - Error messages start with the request that failed, e.g. "GET /v2/getinfo/json: connect ECONNREFUSED ..."
 
 3.3.0 - Nov 2026

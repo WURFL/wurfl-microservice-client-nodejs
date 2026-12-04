@@ -177,7 +177,7 @@ describe('lookupRequest', () => {
         client.setRequestedVirtualCapabilities(['form_factor'])
         await client.lookupUserAgent(UA)
         expect(stub.bodies[0].requested_caps).toEqual(['brand_name'])
-        expect(stub.bodies[0].requested_vCaps).toEqual(['form_factor'])
+        expect(stub.bodies[0].requested_vcaps).toEqual(['form_factor'])
     })
 })
 
