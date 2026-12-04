@@ -16,8 +16,9 @@
 'use strict'
 
 // Internal HTTP helper built on the runtime's fetch (Node >= 18, Bun, Deno).
-// Errors keep the messages and the `response` property the axios based client threw,
-// so callers that inspect them keep working.
+// Errors keep the messages and the `response` property the axios based client threw, so callers that
+// inspect them keep working. The message is prefixed with the request ("GET /v2/getinfo/json: ...")
+// so that a failure shows which endpoint it comes from.
 
 /**
  * Sends a request and returns the parsed JSON body (or the raw text when it is not JSON).
@@ -25,12 +26,18 @@
  * @param url {string} full URL
  * @param body {object} request body, sent as JSON (POST only)
  * @param timeout {int} timeout in milliseconds
+ * @param userAgent {string} User-Agent header that identifies this client to the server (optional)
  * @return {Promise<*>} the response data
  */
-async function request(method, url, body, timeout) {
+async function request(method, url, body, timeout, userAgent) {
     // new URL() throws "Invalid URL" for a malformed address, as axios did
     const target = new URL(url)
     const options = { method, headers: { 'Accept': 'application/json' } }
+    if (userAgent) {
+        options.headers['User-Agent'] = userAgent
+    }
+    // Names the request in error messages
+    const where = `${method} ${target.pathname}`
     if (body !== undefined) {
         options.headers['Content-Type'] = 'application/json'
         options.body = JSON.stringify(body)
@@ -50,7 +57,7 @@ async function request(method, url, body, timeout) {
         // Check the signal rather than the error: fetch rejects with a TimeoutError, but a
         // body read cut short by it can report an AbortError or a network error instead.
         if (options.signal && options.signal.aborted) {
-            throw wrapError(`timeout of ${timeout}ms exceeded`, 'ECONNABORTED', error)
+            throw wrapError(`${where}: timeout of ${timeout}ms exceeded`, 'ECONNABORTED', error)
         }
         // fetch reports the system error (e.g. "connect ECONNREFUSED 127.0.0.1:8080") as its cause
         // (an AggregateError with an empty message when both IPv4 and IPv6 are refused).
@@ -59,7 +66,7 @@ async function request(method, url, body, timeout) {
         if (cause.code && !message.includes(cause.code)) {
             message = `${cause.code}: ${message}`
         }
-        throw wrapError(message, cause.code, error)
+        throw wrapError(`${where}: ${message}`, cause.code, error)
     }
 
     let data = text
@@ -70,7 +77,7 @@ async function request(method, url, body, timeout) {
     }
 
     if (!response.ok) {
-        const error = wrapError(`Request failed with status code ${response.status}`, 'ERR_BAD_RESPONSE')
+        const error = wrapError(`${where}: Request failed with status code ${response.status}`, 'ERR_BAD_RESPONSE')
         error.response = { status: response.status, statusText: response.statusText, data: data }
         throw error
     }
@@ -85,5 +92,5 @@ function wrapError(message, code, cause) {
     return error
 }
 
-module.exports.get = (url, timeout) => request('GET', url, undefined, timeout)
-module.exports.post = (url, body, timeout) => request('POST', url, body, timeout)
+module.exports.get = (url, timeout, userAgent) => request('GET', url, undefined, timeout, userAgent)
+module.exports.post = (url, body, timeout, userAgent) => request('POST', url, body, timeout, userAgent)

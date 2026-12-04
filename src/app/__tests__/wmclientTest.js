@@ -499,3 +499,135 @@ describeLive("Wm client", () => {
             expect(passed).toBeTruthy()
         }, 1200000)
     })
+
+
+// Where the expected API is not specified, the tests assume:
+//  - getCacheStats() -> { userAgentCacheHits, userAgentCacheMisses, deviceIdCacheHits, deviceIdCacheMisses, lastResetTimestamp }
+//  - getActualCacheSizes() -> [deviceIdCacheSize, userAgentCacheSize] (device-id cache first)
+//  - lookupHeaders(map) -> JSONDeviceData, header names matched case-insensitively
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+describeLive('Client arguments, cache statistics, header lookups and caching', () => {
+    describe('create() arguments', () => {
+        test('baseURI is optional', async () => {
+            const client = await wmClient.create(WM.scheme, WM.host, WM.port)
+            expect((await client.lookupUserAgent(IPHONE_UA)).capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+
+        test('baseURI undefined or null behaves like an empty one', async () => {
+            const c1 = await wmClient.create(WM.scheme, WM.host, WM.port, undefined)
+            const c2 = await wmClient.create(WM.scheme, WM.host, WM.port, null)
+            expect(c1.createFullUrl('/v2/getinfo/json')).toBe(c2.createFullUrl('/v2/getinfo/json'))
+        })
+
+        test('an empty port does not leave a dangling colon in the URL', async () => {
+            const client = await createLiveClient()
+            client.port = ''
+            expect(client.createFullUrl('/v2/getinfo/json')).not.toContain(WM.host + ':')
+            client.port = undefined
+            expect(client.createFullUrl('/v2/getinfo/json')).not.toContain(WM.host + ':')
+        })
+    })
+
+    describe('setHTTPTimeout', () => {
+        test('accepts values under 10 s', async () => {
+            const client = await createLiveClient()
+            client.setHTTPTimeout(2500)
+            expect(client.httpTimeout).toBe(2500)
+            expect((await client.lookupUserAgent(IPHONE_UA)).capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+    })
+
+    describe('cache statistics, cache sizes and header lookups', () => {
+        test('getCacheStats counts user-agent hits and misses, resetCacheStats zeroes them', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            expect(typeof client.getCacheStats).toBe('function')
+            expect(typeof client.resetCacheStats).toBe('function')
+            client.resetCacheStats()
+            await client.lookupUserAgent(IPHONE_UA) // miss
+            await client.lookupUserAgent(IPHONE_UA) // hit
+            await client.lookupUserAgent(IPHONE_UA) // hit
+            let stats = client.getCacheStats()
+            expect(stats.userAgentCacheMisses).toBe(1)
+            expect(stats.userAgentCacheHits).toBe(2)
+            expect(stats.deviceIdCacheHits).toBe(0)
+            expect(stats.deviceIdCacheMisses).toBe(0)
+            const before = Math.floor(Date.now() / 1000)
+            client.resetCacheStats()
+            stats = client.getCacheStats()
+            expect(stats.userAgentCacheHits).toBe(0)
+            expect(stats.userAgentCacheMisses).toBe(0)
+            expect(stats.lastResetTimestamp).toBeGreaterThanOrEqual(before - 1)
+            // statistics reset does not clear the cache itself
+            expect(client.getActualCacheSizes()[1]).toBe(1)
+        })
+
+        test('getCacheStats counts device-id hits and misses', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            client.resetCacheStats()
+            await client.lookupDeviceID('apple_iphone_ver17') // miss
+            await client.lookupDeviceID('apple_iphone_ver17') // hit
+            const stats = client.getCacheStats()
+            expect(stats.deviceIdCacheMisses).toBe(1)
+            expect(stats.deviceIdCacheHits).toBe(1)
+        })
+
+        test('getActualCacheSizes returns [deviceId, userAgent] sizes', async () => {
+            const client = await createLiveClient()
+            expect(client.getActualCacheSizes()).toEqual([0, 0]) // no cache set
+            client.setCacheSize(100)
+            await client.lookupUserAgent(IPHONE_UA)
+            await client.lookupDeviceID('apple_iphone_ver17')
+            await client.lookupDeviceID('generic')
+            expect(client.getActualCacheSizes()).toEqual([2, 1])
+            client.clearCaches()
+            expect(client.getActualCacheSizes()).toEqual([0, 0])
+        })
+
+        test('lookupHeaders accepts a plain map with mixed-case names', async () => {
+            const client = await createLiveClient()
+            expect(typeof client.lookupHeaders).toBe('function')
+            const device = await client.lookupHeaders({ 'User-Agent': IPHONE_UA })
+            expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+            const lower = await client.lookupHeaders({ 'user-agent': IPHONE_UA })
+            expect(lower.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+
+        test('lookupHeaders ignores headers that are not important ones', async () => {
+            const client = await createLiveClient()
+            const device = await client.lookupHeaders({ 'USER-AGENT': IPHONE_UA, 'X-Not-Important': 'zzz' })
+            expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+
+        test('lookupRequest also accepts a plain map with lower-case names', async () => {
+            const client = await createLiveClient()
+            const device = await client.lookupRequest({ 'user-agent': IPHONE_UA })
+            expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+    })
+
+    describe('caching design', () => {
+        test('cache keys are fixed-size (hashed), not the raw header text', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            const longUA = IPHONE_UA + ' ' + 'x'.repeat(2000)
+            await client.lookupUserAgent(longUA)
+            const keys = [...client.uaCache.map.keys()]
+            expect(keys).toHaveLength(1)
+            expect(keys[0]).not.toContain('iPhone')
+            expect(keys[0].length).toBeLessThanOrEqual(64)
+        })
+
+        test('device-id lookups never touch the user-agent cache key code path', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            const original = client.getUserAgentCacheKey
+            let calls = 0
+            client.getUserAgentCacheKey = function (...args) { calls++; return original.apply(this, args) }
+            await client.lookupDeviceID('apple_iphone_ver17')
+            expect(calls).toBe(0)
+        })
+
+    })
+})

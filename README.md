@@ -196,7 +196,7 @@ function compare(a, b) {
 ```
 ## Requirements
 
-Version 3.3.0 has no runtime dependencies: HTTP calls use the built-in `fetch`, so it needs
+Versions 3.3.0 and later have no runtime dependencies: HTTP calls use the built-in `fetch`, so it needs
 Node.js 18 or later (or Bun, or Deno). TypeScript types are included (`index.d.ts`).
 
 ## Detecting from a Fetch API Request (Bun, Deno, edge runtimes)
@@ -218,10 +218,36 @@ Bun.serve({
 
 ## Errors and timeouts
 
-Requests time out after 10 seconds; change it with `setHTTPTimeout(ms)` (10000 or more).
-A failed request rejects with an `Error`: `error.message` reads like
-`Request failed with status code 500` or `connect ECONNREFUSED 127.0.0.1:8080`, and for an
+Requests time out after 10 seconds; change it with `setHTTPTimeout(ms)`, which takes a positive
+integer number of milliseconds. Any other value (zero, a negative number, a string...) sets the
+timeout back to the default of 10 seconds.
+A failed request rejects with an `Error`: `error.message` starts with the request that failed and reads like
+`POST /v2/lookupuseragent/json: Request failed with status code 500` or
+`GET /v2/getinfo/json: connect ECONNREFUSED 127.0.0.1:8080`, and for an
 HTTP error status `error.response` holds `status`, `statusText` and `data`.
+
+## Detecting from a map of headers
+
+`lookupHeaders()` takes a plain object of HTTP headers. Header names are matched without regard to case,
+and the ones the server does not need for detection are ignored:
+
+```javascript
+const device = await client.lookupHeaders({ 'User-Agent': userAgent, 'Sec-CH-UA-Model': '"Pixel 8"' })
+```
+
+## Cache statistics
+
+After `setCacheSize()`, `getCacheStats()` tells how many lookups the caches served (hits) and how many
+had to ask the server (misses), and `getActualCacheSizes()` returns the number of cached entries as
+`[deviceIdCacheSize, userAgentCacheSize]`. `resetCacheStats()` sets the counters to zero without removing
+the cached devices; `clearCaches()` removes the devices and resets the counters too.
+
+```javascript
+client.setCacheSize(10000)
+await client.lookupUserAgent(userAgent)
+await client.lookupUserAgent(userAgent)
+console.log(client.getCacheStats())   // { userAgentCacheHits: 1, userAgentCacheMisses: 1, deviceIdCacheHits: 0, ... }
+```
 
 ## Running the tests
 
