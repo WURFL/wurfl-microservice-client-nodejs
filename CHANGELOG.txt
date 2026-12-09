@@ -17,6 +17,8 @@ Other changes:
 - Added lookupHeaders(), which takes a plain object of headers (names are case-insensitive); lookupRequest() accepts
   such an object too
 - Device ID lookups no longer build a user-agent cache key, and their cache entries use the requested device ID
+- clearCachesIfNeeded() ignores an empty load time (ltime), as it already did for undefined and null: the caches are
+  kept
 - The request body field for the virtual capabilities is named requested_vcaps, as in the server API
 - Documented getCapabilityCount()
 - Removed the unused mocha and chai dev dependencies

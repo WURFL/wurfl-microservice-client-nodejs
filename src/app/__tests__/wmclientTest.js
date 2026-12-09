@@ -620,6 +620,24 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
         })
     })
 
+    describe('empty ltime', () => {
+        // An empty ltime carries no information about the server data (the server sends it with its error answers)
+        test('clearCachesIfNeeded ignores an empty ltime: caches and client ltime are kept', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            await client.lookupUserAgent(IPHONE_UA)
+            await client.lookupDeviceID('apple_iphone_ver17')
+            const ltime = client.ltime
+            expect(ltime).toBeTruthy()
+            expect(client.getActualCacheSizes()).toEqual([1, 1])
+
+            client.clearCachesIfNeeded('')
+
+            expect(client.getActualCacheSizes()).toEqual([1, 1])
+            expect(client.ltime).toBe(ltime)
+        })
+    })
+
     describe('caching design', () => {
         test('device-id lookups never touch the user-agent cache key code path', async () => {
             const client = await createLiveClient()

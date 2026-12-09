@@ -409,6 +409,23 @@ describe('error messages', () => {
     })
 })
 
+describe('empty ltime', () => {
+    // A successful answer with an empty ltime tells nothing about the server data: the caches must be kept
+    test('a successful lookup answer with an empty ltime does not clear the caches', async () => {
+        const client = await create()
+        client.setCacheSize(10)
+        await client.lookupUserAgent(UA)
+        const ltime = client.ltime
+        expect(client.getActualCacheSizes()).toEqual([0, 1])
+
+        stub.ltime = ''
+        await client.lookupUserAgent(UA + ' another')
+
+        expect(client.getActualCacheSizes()).toEqual([0, 2])
+        expect(client.ltime).toBe(ltime)
+    })
+})
+
 describe('LRUCache', () => {
     test('evicts the least recently used entry', () => {
         const cache = LRUCache(2)

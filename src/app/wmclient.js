@@ -621,9 +621,14 @@ WmClient.prototype.getUserAgentCacheKey = function (headers) {
     return cacheKey
 }
 
-// internal use only: invokes clear cache only if the given timestamp (as int number) is different from the one stored in the client
+/**
+ * clearCachesIfNeeded - clears the caches if the given load time of the server data differs from the one stored
+ * in the client, and stores the new one
+ * @param ltime {string} load time of the WURFL data on the server. An undefined, null or empty value carries no
+ * information (the server sends an empty one with its error answers): it is ignored, and the caches are kept.
+ */
 WmClient.prototype.clearCachesIfNeeded = function (ltime) {
-    if (!isUndefinedOrNull(ltime) && ltime !== this.ltime) {
+    if (!isUndefinedOrNull(ltime) && ltime !== '' && ltime !== this.ltime) {
         this.clearCaches()
         this.ltime = ltime
     }
