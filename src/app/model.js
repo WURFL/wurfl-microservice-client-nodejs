@@ -53,7 +53,7 @@ function JSONInfoData (wurflAPIVersion, wurflInfo, wmVersion, importantHeaders, 
 function Request(lookupHeaders, requestedCaps, requestedVCaps, wurflID) {
           this.lookup_headers = lookupHeaders;
           this.requested_caps = requestedCaps;
-          this.requested_vCaps = requestedVCaps;
+          this.requested_vcaps = requestedVCaps;
           this.wurfl_id = wurflID;
 }
 
@@ -90,12 +90,13 @@ function JSONMakeModel(brandName, modelName, marketingName) {
 /**
  * JSONModelMktName holds model_name and marketing_name data in JSON format
  * @param modelName {string} device model name (eg: SM-951)
- * @param marketingName {string} device marketing name, if any (eg: Samsung Galaxy S21)
+ * @param marketingName {string} device marketing name (eg: Samsung Galaxy S21), empty if the device has none
  * @constructor
  */
 function JSONModelMktName(modelName, marketingName) {
-    this.modelName  = modelName;
-    this.marketingName = marketingName;
+    // The server leaves marketing_name out when a device has none: use an empty string, not undefined
+    this.modelName  = modelName ?? '';
+    this.marketingName = marketingName ?? '';
 }
 
 // Functions which will be available to external callers

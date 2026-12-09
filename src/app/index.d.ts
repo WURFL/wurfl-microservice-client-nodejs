@@ -44,6 +44,15 @@ export interface DeviceCache {
     readonly length: number;
 }
 
+/** Cache hits and misses, see WmClient.getCacheStats(). */
+export interface CacheStats {
+    userAgentCacheHits: number;
+    userAgentCacheMisses: number;
+    deviceIdCacheHits: number;
+    deviceIdCacheMisses: number;
+    lastResetTimestamp: number;
+}
+
 export interface WmClient {
     scheme: string;
     host: string;
@@ -61,7 +70,9 @@ export interface WmClient {
     ltime?: string;
 
     getInfo(): Promise<JSONInfoData>;
-    lookupRequest(request: LookupRequest): Promise<JSONDeviceData>;
+    lookupRequest(request: LookupRequest | Record<string, string | string[] | undefined>): Promise<JSONDeviceData>;
+    /** Detects from a map of headers (names are case-insensitive) or a Fetch API Headers object. */
+    lookupHeaders(headers: Record<string, string | string[] | undefined> | { get(name: string): string | null }): Promise<JSONDeviceData>;
     lookupUserAgent(userAgent: string): Promise<JSONDeviceData>;
     lookupDeviceID(wurflId: string): Promise<JSONDeviceData>;
 
@@ -80,9 +91,16 @@ export interface WmClient {
 
     /** Enables the device caches: uaMaxEntries for lookups by headers, 20000 for lookups by WURFL ID. */
     setCacheSize(uaMaxEntries: number): void;
+    /** Empties the caches and resets the cache statistics. */
     clearCaches(): void;
     clearCachesIfNeeded(ltime: string | undefined): void;
-    /** Values under 10000 are ignored. */
+    /** Hits and misses of the caches since the last reset, and when that was (Unix time, in seconds). */
+    getCacheStats(): CacheStats;
+    /** Sets the cache statistics to zero; the cached devices are kept. */
+    resetCacheStats(): void;
+    /** Number of entries in the caches: [device ID cache, user-agent cache]. */
+    getActualCacheSizes(): [number, number];
+    /** A positive integer, in milliseconds. Any other value sets the default (10000). */
     setHTTPTimeout(timeout: number): void;
     getApiVersion(): string;
 }
@@ -90,6 +108,7 @@ export interface WmClient {
 /**
  * Creates a client and loads the server info.
  * @param scheme "http" or "https" (the trailing ":" is optional; empty means http)
- * @param baseURI extra path in front of the API paths, or ""
+ * @param port the port number; empty or omitted for the default one of the scheme
+ * @param baseURI extra path in front of the API paths (optional)
  */
-export function create(scheme: string, host: string, port: string, baseURI: string): Promise<WmClient>;
+export function create(scheme: string, host: string, port?: string, baseURI?: string): Promise<WmClient>;
