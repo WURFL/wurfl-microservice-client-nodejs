@@ -6,8 +6,6 @@ Possible breaking changes:
 - setHTTPTimeout() applies any positive integer number of milliseconds (it used to ignore values under 10000);
   zero, negative numbers, undefined, null and strings set the default of 10000 milliseconds (they used to leave the
   current timeout unchanged, and a numeric string was stored and made the next request fail)
-- The user-agent cache key is a SHA-256 hash of the header values, not the raw header text: code that reads
-  uaCache or devIdCache directly with a User-Agent as key, or uses getUserAgentCacheKey(), is affected
 - getAllDevicesForMake(): modelName and marketingName are empty strings, not undefined, for devices that have none
 - create() throws "Invalid URL: the host is empty" when the host is undefined or empty
 - Requests send a User-Agent header that identifies the client (nodejs-wmclient-api-<version>)

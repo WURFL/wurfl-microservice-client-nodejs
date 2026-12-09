@@ -621,17 +621,6 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
     })
 
     describe('caching design', () => {
-        test('cache keys are fixed-size (hashed), not the raw header text', async () => {
-            const client = await createLiveClient()
-            client.setCacheSize(100)
-            const longUA = IPHONE_UA + ' ' + 'x'.repeat(2000)
-            await client.lookupUserAgent(longUA)
-            const keys = [...client.uaCache.map.keys()]
-            expect(keys).toHaveLength(1)
-            expect(keys[0]).not.toContain('iPhone')
-            expect(keys[0].length).toBeLessThanOrEqual(64)
-        })
-
         test('device-id lookups never touch the user-agent cache key code path', async () => {
             const client = await createLiveClient()
             client.setCacheSize(100)

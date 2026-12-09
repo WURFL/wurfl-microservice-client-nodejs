@@ -17,7 +17,6 @@
 const model = require('./model');
 const LRU = require('./cache');
 const http = require('./http');
-const crypto = require('crypto');
 const CACHE_TYPE_HEADERS = 'ua-cache'
 const CACHE_TYPE_DEVICE_ID = 'dId-cache'
 const API_VERSION = '3.4.0'
@@ -609,7 +608,6 @@ function isUndefinedOrNull(value) {
     return (typeof value === "undefined" || value == null)
 }
 
-// The key is a hash of the header values: it has a fixed size, however long the headers are
 WmClient.prototype.getUserAgentCacheKey = function (headers) {
     let cacheKey = ''
     let h_name = ''
@@ -620,7 +618,7 @@ WmClient.prototype.getUserAgentCacheKey = function (headers) {
             cacheKey += h_val
         }
     }
-    return crypto.createHash('sha256').update(cacheKey).digest('hex')
+    return cacheKey
 }
 
 // internal use only: invokes clear cache only if the given timestamp (as int number) is different from the one stored in the client
@@ -640,7 +638,7 @@ WmClient.prototype.clearCachesIfNeeded = function (ltime) {
 WmClient.prototype.addToCache = function (cacheType, cacheKey, result) {
     // Clear cache if last load time of wurfl.xml on server has changed
     this.clearCachesIfNeeded(result.ltime)
-    // The key is the one used for the cache lookup: the headers hash, or the requested device ID
+    // The key is the one used for the cache lookup: the header values, or the requested device ID
     if (!isUndefinedOrNull(cacheKey)) {
         this.safePut(cacheType, cacheKey, result)
     }
