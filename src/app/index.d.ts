@@ -70,10 +70,16 @@ export interface WmClient {
     ltime?: string;
 
     getInfo(): Promise<JSONInfoData>;
+    /** The returned data can be shared with the client cache and other callers: do not modify it. */
     lookupRequest(request: LookupRequest | Record<string, string | string[] | undefined>): Promise<JSONDeviceData>;
-    /** Detects from a map of headers (names are case-insensitive) or a Fetch API Headers object. */
+    /**
+     * Detects from a map of headers (names are case-insensitive) or a Fetch API Headers object.
+     * The returned data can be shared with the client cache and other callers: do not modify it.
+     */
     lookupHeaders(headers: Record<string, string | string[] | undefined> | { get(name: string): string | null }): Promise<JSONDeviceData>;
+    /** The returned data can be shared with the client cache and other callers: do not modify it. */
     lookupUserAgent(userAgent: string): Promise<JSONDeviceData>;
+    /** The returned data can be shared with the client cache and other callers: do not modify it. */
     lookupDeviceID(wurflId: string): Promise<JSONDeviceData>;
 
     /** @deprecated Use setRequestedStaticCapabilities and setRequestedVirtualCapabilities. */

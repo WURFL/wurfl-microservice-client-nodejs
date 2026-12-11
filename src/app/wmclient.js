@@ -59,6 +59,7 @@ function WmClient(scheme, host, port, baseURI) {
 
 /**
  * lookupUserAgent - Searches WURFL device data using the given user-agent for detection
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param {string} userAgent the user-agent string
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
@@ -72,6 +73,7 @@ WmClient.prototype.lookupUserAgent = async function (userAgent) {
 
 /**
  * lookupDeviceID - Searches WURFL device data using its wurfl_id value
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param wurflId {string} the unique id of a WURFL device
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
@@ -250,6 +252,7 @@ WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
 
 /**
  * lookupRequest - detects a device and returns its data in JSON format
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param nodeReq {http.IncomingMessage|Request|Object} an HTTP request: a Node.js request (headers object with
  * lowercase names) or a Fetch API Request (Bun, Deno, edge runtimes), whose headers is a Headers object.
  * A plain object of headers is accepted too, see lookupHeaders.
@@ -261,6 +264,7 @@ WmClient.prototype.lookupRequest = async function (nodeReq) {
 
 /**
  * lookupHeaders - detects a device from a map of HTTP headers and returns its data in JSON format
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param headers {Object|Headers} header names and values. Names are matched case-insensitively, and only the
  * ones the server uses for detection (see importantHeaders) are sent.
  * @return {JSONDeviceData} a structure with the device information and capabilities

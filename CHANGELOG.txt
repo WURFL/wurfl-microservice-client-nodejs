@@ -6,6 +6,7 @@
 - Added cache benchmarks (src/app/benchmarks)
 - Fixed: user-agent cache keys built from different header values could be equal (for example "ab"+"c" and
   "a"+"bc"), so a lookup could return the device cached for another set of headers
+- Documented that lookup results can be shared with the cache and must not be modified
 
 3.4.0 - Dec 2026
 ------------------------------------
