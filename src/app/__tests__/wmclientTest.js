@@ -451,7 +451,7 @@ describeLive("Wm client", () => {
         let versionsForOS = await client.getAllVersionsForOS("Android")
         expect(versionsForOS).toBeDefined()
         expect(versionsForOS.length).toBeGreaterThan(30)
-        // WPC-154: client must strip empty OS versions from array
+        // The client must strip empty OS versions from array
         expect(versionsForOS.includes('')).toBeFalsy()
     })
     test('getAllVersionsForOS should throw an error for the given Os if not exists', async () => {

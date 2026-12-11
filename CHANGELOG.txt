@@ -1,3 +1,10 @@
+3.5.0 - Dec 2026
+------------------------------------
+- The LRU cache keeps the use order in a linked list instead of moving entries in the Map on every hit.
+  Cache hits no longer get slower when a few user agents make up a large share of the traffic (about 0.25 us per
+  get() instead of 12-28 us with 28-50% of hits on the same key)
+- Added cache benchmarks (src/app/benchmarks)
+
 3.4.0 - Dec 2026
 ------------------------------------
 Possible breaking changes:

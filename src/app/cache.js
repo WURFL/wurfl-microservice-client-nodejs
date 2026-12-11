@@ -19,7 +19,10 @@
  * LRUCache - a fixed size, least recently used cache.
  * Replaces the lru-cache 4.x dependency and keeps the part of its API the client
  * exposes through uaCache and devIdCache (get, set, has, del, reset, keys, itemCount, length).
- * A Map keeps insertion order, so the first key is always the least recently used one.
+ * A Map finds the entries, a doubly linked list keeps them in use order: head is the most
+ * recently used entry, tail the least recently used one. A hit only relinks its node, the Map
+ * is not written. Moving an entry with Map delete+set on every hit gets slower the more often
+ * the same keys are hit.
  * @param max {int} maximum number of entries
  * @constructor
  */
@@ -29,24 +32,72 @@ function LRUCache(max) {
     }
     this.max = max > 0 ? max : Infinity
     this.map = new Map()
+    this.head = null
+    this.tail = null
+}
+
+function Node(key, value) {
+    this.key = key
+    this.value = value
+    this.prev = null
+    this.next = null
+}
+
+LRUCache.prototype.unlink = function (node) {
+    if (node.prev !== null) {
+        node.prev.next = node.next
+    } else {
+        this.head = node.next
+    }
+    if (node.next !== null) {
+        node.next.prev = node.prev
+    } else {
+        this.tail = node.prev
+    }
+    node.prev = null
+    node.next = null
+}
+
+LRUCache.prototype.pushFront = function (node) {
+    node.next = this.head
+    if (this.head !== null) {
+        this.head.prev = node
+    }
+    this.head = node
+    if (this.tail === null) {
+        this.tail = node
+    }
 }
 
 LRUCache.prototype.get = function (key) {
-    if (!this.map.has(key)) {
+    const node = this.map.get(key)
+    if (node === undefined) {
         return undefined
     }
-    const value = this.map.get(key)
-    // Move the entry to the most recently used end
-    this.map.delete(key)
-    this.map.set(key, value)
-    return value
+    if (node !== this.head) {
+        this.unlink(node)
+        this.pushFront(node)
+    }
+    return node.value
 }
 
 LRUCache.prototype.set = function (key, value) {
-    this.map.delete(key)
-    this.map.set(key, value)
+    let node = this.map.get(key)
+    if (node !== undefined) {
+        node.value = value
+        if (node !== this.head) {
+            this.unlink(node)
+            this.pushFront(node)
+        }
+        return true
+    }
+    node = new Node(key, value)
+    this.map.set(key, node)
+    this.pushFront(node)
     while (this.map.size > this.max) {
-        this.map.delete(this.map.keys().next().value)
+        const lru = this.tail
+        this.unlink(lru)
+        this.map.delete(lru.key)
     }
     return true
 }
@@ -56,16 +107,26 @@ LRUCache.prototype.has = function (key) {
 }
 
 LRUCache.prototype.del = function (key) {
-    this.map.delete(key)
+    const node = this.map.get(key)
+    if (node !== undefined) {
+        this.unlink(node)
+        this.map.delete(key)
+    }
 }
 
 LRUCache.prototype.reset = function () {
     this.map.clear()
+    this.head = null
+    this.tail = null
 }
 
 LRUCache.prototype.keys = function () {
     // Most recently used first, as lru-cache 4.x returns them
-    return Array.from(this.map.keys()).reverse()
+    const keys = []
+    for (let node = this.head; node !== null; node = node.next) {
+        keys.push(node.key)
+    }
+    return keys
 }
 
 Object.defineProperty(LRUCache.prototype, 'itemCount', {

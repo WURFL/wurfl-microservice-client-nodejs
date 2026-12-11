@@ -19,7 +19,7 @@ const LRU = require('./cache');
 const http = require('./http');
 const CACHE_TYPE_HEADERS = 'ua-cache'
 const CACHE_TYPE_DEVICE_ID = 'dId-cache'
-const API_VERSION = '3.4.0'
+const API_VERSION = '3.5.0'
 // Sent in the User-Agent header of every request, so that the server can tell which client it is talking to
 const CLIENT_USER_AGENT = 'nodejs-wmclient-api-' + API_VERSION
 const DEFAULT_HTTP_TIMEOUT = 10000 // milliseconds

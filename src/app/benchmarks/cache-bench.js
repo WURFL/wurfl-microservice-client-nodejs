@@ -44,7 +44,7 @@
 //
 // OUTPUT, one line per access sequence:
 //   get   microseconds per get() of the cache, the median of 3 runs. A time that grows with the hot key
-//         share is the WPC-356 problem; a good LRU takes about the same time whatever the share.
+//         share is the problem of the 3.4.0 cache; a good LRU takes about the same time whatever the share.
 const fs = require('fs')
 const path = require('path')
 
