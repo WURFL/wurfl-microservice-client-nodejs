@@ -4,6 +4,8 @@
   Cache hits no longer get slower when a few user agents make up a large share of the traffic (about 0.25 us per
   get() instead of 12-28 us with 28-50% of hits on the same key)
 - Added cache benchmarks (src/app/benchmarks)
+- Fixed: user-agent cache keys built from different header values could be equal (for example "ab"+"c" and
+  "a"+"bc"), so a lookup could return the device cached for another set of headers
 
 3.4.0 - Dec 2026
 ------------------------------------

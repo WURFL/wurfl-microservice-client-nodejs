@@ -649,5 +649,25 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
             expect(calls).toBe(0)
         })
 
+        // The user-agent cache key must tell apart header sets whose values only join into the same string:
+        // here the first set splits the text between Device-Stock-UA and User-Agent, the second one has it
+        // all in User-Agent. The server detects different devices for them.
+        test('header sets whose values join into the same string get their own detection', async () => {
+            const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            const split = { 'Device-Stock-UA': 'Mozilla/5.0 (iPhone', 'User-Agent': WIN_UA }
+            const joined = { 'User-Agent': 'Mozilla/5.0 (iPhone' + WIN_UA }
+
+            // What the server detects for each set, without a cache
+            const noCache = await createLiveClient()
+            const splitId = (await noCache.lookupHeaders(split)).capabilities.wurfl_id
+            const joinedId = (await noCache.lookupHeaders(joined)).capabilities.wurfl_id
+            expect(splitId).not.toBe(joinedId)
+
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            expect((await client.lookupHeaders(split)).capabilities.wurfl_id).toBe(splitId)
+            expect((await client.lookupHeaders(joined)).capabilities.wurfl_id).toBe(joinedId)
+            expect(client.getActualCacheSizes()[1]).toBe(2)
+        })
     })
 })

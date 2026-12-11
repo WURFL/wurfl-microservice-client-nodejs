@@ -608,14 +608,28 @@ function isUndefinedOrNull(value) {
     return (typeof value === "undefined" || value == null)
 }
 
+/**
+ * keyFieldTag - the character that marks which important header a cache key field comes from
+ * @param index {int} position of the header in importantHeaders
+ * @return {string} one character, code index + 1 (at most 0xfe)
+ */
+function keyFieldTag(index) {
+    return String.fromCharCode(index >= 0xfe ? 0xfe : index + 1)
+}
+
+/**
+ * getUserAgentCacheKey - returns the cache key of the given headers. Header names must be spelled as in
+ * importantHeaders. Each non-empty value is stored as: one tag character (header index + 1), the value, one \0.
+ * The tags and separators make the key unambiguous: "ab"+"c" and "a"+"bc" give different keys.
+ * @param headers {object} map of header names and values
+ * @return {string} the cache key
+ */
 WmClient.prototype.getUserAgentCacheKey = function (headers) {
     let cacheKey = ''
-    let h_name = ''
     for (let i = 0; i < this.importantHeaders.length; i++) {
-        h_name = this.importantHeaders[i]
-        let h_val = headers[h_name]
-        if (!isUndefinedOrNull(h_val)) {
-            cacheKey += h_val
+        const h_val = headers[this.importantHeaders[i]]
+        if (!isUndefinedOrNull(h_val) && h_val !== '') {
+            cacheKey += keyFieldTag(i) + h_val + '\0'
         }
     }
     return cacheKey
