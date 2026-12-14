@@ -103,9 +103,6 @@ Other changes:
 ------------------------------------
 - Deprecated method setRequestedCapabilities()
 
-------------------------------------
-- Deprecated method setRequestedCapabilities()
-
 3.0.0
 ------------------------------------
 - Complete rewrite of all API using async/await. NOT compatible with older versions

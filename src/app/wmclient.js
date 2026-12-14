@@ -40,7 +40,7 @@ function WmClient(scheme, host, port, baseURI) {
     // baseURI is optional: an undefined or null value means no extra path. Leading and trailing slashes are
     // removed, as in the Go client: createPath adds them, so "/wm/" and "wm" give the same URL
     this.baseURI = isUndefinedOrNull(baseURI) ? '' : String(baseURI).replace(/^\/+|\/+$/g, '')
-    this.importantHeaders
+    this.importantHeaders = []
     this.virtualCaps = []
     this.staticCaps = []
     this.reqVCaps = []
@@ -179,7 +179,7 @@ const checkData = (jsonInfoData) => {
  */
 WmClient.prototype.setRequestedCapabilities = function (caps) {
 
-    if (isUndefinedOrNull(caps) || caps === null) {
+    if (isUndefinedOrNull(caps)) {
         this.reqStaticCaps = null
         this.reqVCaps = null
         this.clearCaches()
@@ -214,7 +214,7 @@ WmClient.prototype.setRequestedCapabilities = function (caps) {
 
 WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
 
-    if (isUndefinedOrNull(stCaps) || stCaps === null) {
+    if (isUndefinedOrNull(stCaps)) {
         this.reqStaticCaps = null
         this.clearCaches()
         return
@@ -247,7 +247,7 @@ WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
  */
 WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
 
-    if (isUndefinedOrNull(vCaps) || vCaps === null) {
+    if (isUndefinedOrNull(vCaps)) {
         this.reqVCaps = null
         this.clearCaches()
         return;
@@ -658,12 +658,14 @@ function nowInSeconds() {
 }
 
 /**
- *
- * @param value {object} any object
- * @return {boolean} true if the object is undefined or null, false otherwise
+ * isUndefinedOrNull - internal use only: tells whether a value is missing.
+ * The loose comparison (==, not ===) is on purpose: value == null is true for null and for undefined, and false
+ * for every other value, including 0, '', false and NaN.
+ * @param value {*} any value
+ * @return {boolean} true if the value is undefined or null, false otherwise
  */
 function isUndefinedOrNull(value) {
-    return (typeof value === "undefined" || value == null)
+    return value == null
 }
 
 /**
@@ -742,14 +744,17 @@ WmClient.prototype.clearCachesIfNeeded = function (ltime) {
 }
 
 /**
- * Adds an element to cache
+ * addToCache - internal use only: checks the server load time of a lookup result (see clearCachesIfNeeded),
+ * then adds the result to the cache of its type.
+ * The result is not cached if the caches were cleared while the request was in progress (server reload or
+ * capability change), because it can belong to the old state. A result whose own ltime causes the clear belongs
+ * to the new state and is cached.
  * @param cacheType {string} the cache type. If different from CACHE_TYPE_HEADERS or CACHE_TYPE_DEVICE_ID it is ignored
- * @param cacheKey {string} cache key
- * @param result {void} Nothing
+ * @param cacheKey {string} cache key; undefined when the client has no cache for this lookup
+ * @param result {JSONDeviceData} the lookup result
+ * @param generation {number} the cacheGeneration read when the request started
+ * @return {void} Nothing
  */
-// generation is the cacheGeneration read when the request started. The result is not cached if the caches were
-// cleared while the request was in progress (server reload or capability change), because it can belong to the
-// old state. A result whose own ltime causes the clear belongs to the new state and is cached.
 WmClient.prototype.addToCache = function (cacheType, cacheKey, result, generation) {
     // Clear cache if last load time of wurfl.xml on server has changed
     const beforeClear = this.cacheGeneration
