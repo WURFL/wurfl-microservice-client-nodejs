@@ -269,7 +269,8 @@ WmClient.prototype.lookupRequest = async function (nodeReq) {
  * lookupHeaders - detects a device from a map of HTTP headers and returns its data in JSON format
  * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param headers {Object|Headers} header names and values. Names are matched case-insensitively, and only the
- * ones the server uses for detection (see importantHeaders) are sent.
+ * ones the server uses for detection (see importantHeaders) are sent. A header with several values (an array) is
+ * detected from its first value, and a number is sent as text.
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
 WmClient.prototype.lookupHeaders = async function (headers) {
@@ -277,9 +278,9 @@ WmClient.prototype.lookupHeaders = async function (headers) {
     // copy the headers the server needs
     let lookupHeaders = {};
     for (let i = 0; i < this.importantHeaders.length; i++) {
-        let name = this.importantHeaders[i]
-        let h = getHeader(name)
-        if (!isUndefinedOrNull(h) && h.length > 0) {
+        const name = this.importantHeaders[i]
+        const h = headerValue(getHeader(name))
+        if (h !== '') {
             lookupHeaders[name] = h
         }
     }
@@ -588,6 +589,18 @@ function headerGetter(headers) {
         lowerCaseHeaders[name.toLowerCase()] = headers[name]
     }
     return (name) => lowerCaseHeaders[name.toLowerCase()]
+}
+
+// internal use only: the value of a header as the server needs it, a string ('' when there is none).
+// An array (a header with several values) gives its first value, as Go's http.Header.Get; a number gives its text.
+function headerValue(value) {
+    if (Array.isArray(value)) {
+        value = value[0]
+    }
+    if (typeof value === 'number') {
+        return String(value)
+    }
+    return typeof value === 'string' ? value : ''
 }
 
 // internal use only: the current time as a Unix timestamp in seconds

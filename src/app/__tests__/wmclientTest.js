@@ -628,6 +628,34 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
 
     // The make and OS names come from the caller: names of the properties every JavaScript object has
     // must be unknown names like any other, not data of the client
+    // index.d.ts accepts string[] values. A header with several values is detected from its first value,
+    // as the Go client does (http.Header.Get), and shares the cache entry of that single value.
+    describe('header values that are arrays', () => {
+        const OTHER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+
+        test('lookupHeaders detects from the first value', async () => {
+            const c = await createLiveClient()
+            const device = await c.lookupHeaders({ 'User-Agent': [IPHONE_UA, OTHER_UA] })
+            expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+
+        test('lookupRequest detects from the first value', async () => {
+            const c = await createLiveClient()
+            const device = await c.lookupRequest(nodeRequest({ 'user-agent': [IPHONE_UA, OTHER_UA] }))
+            expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+
+        test('an array and its first value share the cache entry', async () => {
+            const c = await createLiveClient()
+            c.setCacheSize(10)
+            await c.lookupHeaders({ 'User-Agent': IPHONE_UA })
+            const device = await c.lookupHeaders({ 'User-Agent': [IPHONE_UA, OTHER_UA] })
+            expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+            expect(c.getCacheStats().userAgentCacheHits).toBe(1)
+            expect(c.getActualCacheSizes()[1]).toBe(1)
+        })
+    })
+
     describe('make and OS names that are Object properties', () => {
         const names = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']
         let c

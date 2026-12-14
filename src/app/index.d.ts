@@ -74,6 +74,7 @@ export interface WmClient {
     lookupRequest(request: LookupRequest | Record<string, string | string[] | undefined>): Promise<JSONDeviceData>;
     /**
      * Detects from a map of headers (names are case-insensitive) or a Fetch API Headers object.
+     * A header with several values (an array) is detected from its first value.
      * The returned data can be shared with the client cache and other callers: do not modify it.
      */
     lookupHeaders(headers: Record<string, string | string[] | undefined> | { get(name: string): string | null }): Promise<JSONDeviceData>;

@@ -200,6 +200,20 @@ describe('lookupRequest', () => {
         expect(stub.bodies[0].lookup_headers).toEqual({ 'User-Agent': UA, 'Sec-CH-UA-Platform-Version': '"14.0.0"' })
     })
 
+    // The live server can't show which value it received: the stub records the request body.
+    // A number is not dropped: it is sent as text, as the HTTP header would carry it.
+    test('a number header value is sent as text', async () => {
+        const client = await create()
+        await client.lookupHeaders({ 'User-Agent': UA, 'Sec-CH-UA-Platform-Version': 14 })
+        expect(stub.bodies[0].lookup_headers).toEqual({ 'User-Agent': UA, 'Sec-CH-UA-Platform-Version': '14' })
+    })
+
+    test('an array header value is sent as its first value', async () => {
+        const client = await create()
+        await client.lookupHeaders({ 'User-Agent': [UA, 'other'] })
+        expect(stub.bodies[0].lookup_headers).toEqual({ 'User-Agent': UA })
+    })
+
     test('sends the requested capabilities', async () => {
         const client = await create()
         client.setRequestedStaticCapabilities(['brand_name', 'unknown_cap'])
