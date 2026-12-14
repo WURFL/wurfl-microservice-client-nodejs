@@ -42,6 +42,7 @@ Other changes:
   ignored now, as in the Go client)
 - The TypeScript types mark uaCache, devIdCache, reqStaticCaps, reqVCaps, ltime and clearCachesIfNeeded() as
   @internal: they are client bookkeeping, not API, and may be hidden in a future release
+- Removed the unused JSONMakeModel constructor from model.js (it was never exported)
 - getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
   per call instead of 17 ms
 - Documented that lookup results can be shared with the cache and must not be modified
