@@ -49,6 +49,9 @@ function WmClient(scheme, host, port, baseURI) {
     this.httpTimeout = DEFAULT_HTTP_TIMEOUT;
     this.deviceMakesMap = {}
     this.deviceOsVerMap = {}
+    // Incremented by each clearCaches(). A lookup result is cached only if no clear happened since its request
+    // started, so a result of the old state (old capabilities, old server data) cannot enter the caches after a clear.
+    this.cacheGeneration = 0
     // Cache statistics (see getCacheStats)
     this.userAgentCacheHits = 0
     this.userAgentCacheMisses = 0
@@ -439,6 +442,7 @@ WmClient.prototype.genericRequest = async function (method, path, reqData, parse
             return cachedDevice
         }
     }
+    const generation = this.cacheGeneration
     let result
     if (method === 'GET') {
         result = parseCb(await http.get(this.createFullUrl(path), this.httpTimeout, CLIENT_USER_AGENT))
@@ -450,7 +454,7 @@ WmClient.prototype.genericRequest = async function (method, path, reqData, parse
     if (!isUndefinedOrNull(result) && !isUndefinedOrNull(result.error) && result.error.length > 0) {
         throw new Error(result.error)
     }
-    this.addToCache(cacheType, cacheKey, result)
+    this.addToCache(cacheType, cacheKey, result, generation)
     if (!isUndefinedOrNull(cache)) {
         this.countCacheAccess(cacheType, false)
     }
@@ -479,6 +483,7 @@ WmClient.prototype.clearCaches = function () {
 
     this.deviceMakesMap = {}
     this.deviceOsVerMap = {}
+    this.cacheGeneration++
     this.resetCacheStats()
 };
 
@@ -658,11 +663,18 @@ WmClient.prototype.clearCachesIfNeeded = function (ltime) {
  * @param cacheKey {string} cache key
  * @param result {void} Nothing
  */
-WmClient.prototype.addToCache = function (cacheType, cacheKey, result) {
+// generation is the cacheGeneration read when the request started. The result is not cached if the caches were
+// cleared while the request was in progress (server reload or capability change), because it can belong to the
+// old state. A result whose own ltime causes the clear belongs to the new state and is cached.
+WmClient.prototype.addToCache = function (cacheType, cacheKey, result, generation) {
     // Clear cache if last load time of wurfl.xml on server has changed
+    const beforeClear = this.cacheGeneration
     this.clearCachesIfNeeded(result.ltime)
+    if (this.cacheGeneration !== beforeClear) {
+        generation = this.cacheGeneration
+    }
     // The key is the one used for the cache lookup: the header values, or the requested device ID
-    if (!isUndefinedOrNull(cacheKey)) {
+    if (!isUndefinedOrNull(cacheKey) && generation === this.cacheGeneration) {
         this.safePut(cacheType, cacheKey, result)
     }
 }

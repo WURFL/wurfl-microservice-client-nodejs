@@ -388,6 +388,25 @@ describeLive("Wm client", () => {
             expect(c.getCapabilityCount(after)).toBe(3)
             expect(Object.keys(after.capabilities).sort()).toEqual(['is_smartphone', 'model_name', 'wurfl_id'])
         })
+
+        // A lookup sent before the change answers with the old capabilities, and may return them, but it must
+        // not cache them: the change has already cleared the cache, and the next lookup would get the old result.
+        const lookups = [
+            ['user agent', (c) => c.lookupUserAgent(ASUS_UA)],
+            ['device ID', (c) => c.lookupDeviceID(ASUS_ID)],
+        ]
+        const inFlightCases = lookups.flatMap(([what, lookup]) => setters.map(([name, change]) => [what, name, lookup, change]))
+
+        test.each(inFlightCases)('%s, %s: a lookup in flight during the change does not cache the old capabilities', async (what, name, lookup, change) => {
+            const c = await createLiveClient()
+            c.setCacheSize(10)
+            const inFlight = lookup(c) // sent to the server with all capabilities, not awaited yet
+            change(c)
+            const old = await inFlight
+            expect(c.getCapabilityCount(old)).toBeGreaterThan(3)
+            const after = await lookup(c)
+            expect(Object.keys(after.capabilities).sort()).toEqual(['is_smartphone', 'model_name', 'wurfl_id'])
+        })
     })
 
     test('clearCachesIfNeeded, on lookup methods, should remove all elements from both caches only if the server\'s load time changes', async () => {
