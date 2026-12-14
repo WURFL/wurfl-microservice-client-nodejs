@@ -30,6 +30,9 @@ Other changes:
 - Fixed: an HTTP 200 answer that is not JSON (e.g. a proxy page, or a web server on the wrong port or base URI)
   made create() and getInfo() throw a TypeError, lookups return and cache an empty device, and the make and OS
   methods return empty lists: they all reject now with "<request>: the answer is not JSON (Content-Type ...): ..."
+- Fixed: concurrent calls of the make/model and OS methods on a client without the list downloaded it once per
+  call: they share one download now, and a failed download is not kept. A list downloaded while the caches were
+  cleared (server reload, capability change) is not kept by the client
 - getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
   per call instead of 17 ms
 - Documented that lookup results can be shared with the cache and must not be modified

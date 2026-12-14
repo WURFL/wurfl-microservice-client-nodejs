@@ -721,6 +721,43 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
         })
     })
 
+    // The make/model and OS lists are large downloads: concurrent calls on a client that has not got them yet must
+    // share one download, as in the Go client. The server counts the downloads in /v2/status/json.
+    describe('concurrent make and OS calls share one download', () => {
+        const serverStatus = async () => {
+            const response = await fetch(new URL('v2/status/json', wmUrl.href.replace(/\/?$/, '/')))
+            return response.json()
+        }
+
+        test('getAllDeviceMakes and getAllDevicesForMake', async () => {
+            const c = await createLiveClient()
+            const before = (await serverStatus()).make_model_requests
+            const results = await Promise.all([
+                c.getAllDeviceMakes(), c.getAllDeviceMakes(), c.getAllDeviceMakes(),
+                c.getAllDevicesForMake('Apple'), c.getAllDevicesForMake('Samsung'),
+            ])
+            expect((await serverStatus()).make_model_requests - before).toBe(1)
+            expect(results[1]).toEqual(results[0])
+            expect(results[2]).toEqual(results[0])
+            expect(results[3].length).toBeGreaterThan(0)
+            expect(results[4].length).toBeGreaterThan(0)
+        })
+
+        test('getAllOSes and getAllVersionsForOS', async () => {
+            const c = await createLiveClient()
+            const before = (await serverStatus()).device_os_versions_requests
+            const results = await Promise.all([
+                c.getAllOSes(), c.getAllOSes(), c.getAllOSes(),
+                c.getAllVersionsForOS('Android'), c.getAllVersionsForOS('iOS'),
+            ])
+            expect((await serverStatus()).device_os_versions_requests - before).toBe(1)
+            expect(results[1]).toEqual(results[0])
+            expect(results[2]).toEqual(results[0])
+            expect(results[3].length).toBeGreaterThan(0)
+            expect(results[4].length).toBeGreaterThan(0)
+        })
+    })
+
     describe('make and OS names that are Object properties', () => {
         const names = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']
         let c

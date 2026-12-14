@@ -425,6 +425,38 @@ describe('caches', () => {
         expect(stub.calls[UA_PATH]).toBe(calls + 1) // asked the server again
     })
 
+    // A failed download can't be produced on demand with the live server. The calls that share it all reject,
+    // and the failure is not kept: the next call downloads again.
+    test('a failed shared list download rejects every caller, and the next call downloads again', async () => {
+        const client = await create()
+        stub.fail = true
+        const results = await Promise.allSettled([client.getAllDeviceMakes(), client.getAllDevicesForMake('Samsung')])
+        expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+        expect(stub.calls['GET /v2/alldevices/json']).toBe(1)
+
+        stub.fail = false
+        expect(await client.getAllDeviceMakes()).toEqual(['Samsung', 'Apple'])
+        expect(stub.calls['GET /v2/alldevices/json']).toBe(2)
+    })
+
+    // A reload on demand can't be produced with the live server. A list downloaded before a clear of the
+    // caches (server reload, capability change) and arriving after it must not be kept by the client.
+    test.each([
+        ['makes', 'GET /v2/alldevices/json', (c) => c.getAllDeviceMakes()],
+        ['OSes', 'GET /v2/alldeviceosversions/json', (c) => c.getAllOSes()],
+    ])('a %s list downloaded across a clear of the caches is returned but not kept', async (name, path, list) => {
+        const client = await create()
+        const held = holdNext(path)
+        const first = list(client)
+        await held.arrived
+        client.clearCaches()
+        held.release()
+        expect((await first).length).toBeGreaterThan(0)
+
+        await list(client)
+        expect(stub.calls[path]).toBe(2) // downloaded again
+    })
+
     test('device makes and OS versions are fetched once', async () => {
         const client = await create()
         expect(await client.getAllDeviceMakes()).toEqual(['Samsung', 'Apple'])

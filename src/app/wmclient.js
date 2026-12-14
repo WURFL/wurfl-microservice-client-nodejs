@@ -49,6 +49,9 @@ function WmClient(scheme, host, port, baseURI) {
     this.httpTimeout = DEFAULT_HTTP_TIMEOUT;
     this.deviceMakesMap = new Map()
     this.deviceOsVerMap = new Map()
+    // Promises of the list downloads in progress, shared by concurrent calls (see sharedListDownload)
+    this.deviceMakesDownload = undefined
+    this.deviceOsVerDownload = undefined
     // Incremented by each clearCaches(). A lookup result is cached only if no clear happened since its request
     // started, so a result of the old state (old capabilities, old server data) cannot enter the caches after a clear.
     this.cacheGeneration = 0
@@ -358,11 +361,12 @@ WmClient.prototype.getAllDevicesForMake = async function (make) {
 
 // For internal use only: returns the stored Map of brand_name -> [JSONModelMktName], downloading it on first use
 // and again after a clear. The returned Map and its arrays must not be modified.
-WmClient.prototype.getDeviceMakesMap = async function () {
-    if (this.deviceMakesMap.size > 0) {
-        return this.deviceMakesMap
-    }
+WmClient.prototype.getDeviceMakesMap = function () {
+    return this.sharedListDownload('deviceMakesMap', 'deviceMakesDownload', () => this.downloadDeviceMakesMap())
+}
 
+// For internal use only: downloads the make/model list and builds its Map
+WmClient.prototype.downloadDeviceMakesMap = async function () {
     const allDevices = await http.get(this.createFullUrl('/v2/alldevices/json'), this.httpTimeout, CLIENT_USER_AGENT)
     const deviceMakesMap = new Map()
     for (let i = 0; i < allDevices.length; i++) {
@@ -377,7 +381,6 @@ WmClient.prototype.getDeviceMakesMap = async function () {
         }
         devices.push(new model.JSONModelMktName(allDevices[i].model_name, allDevices[i].marketing_name))
     }
-    this.deviceMakesMap = deviceMakesMap
     return deviceMakesMap
 }
 
@@ -406,11 +409,12 @@ WmClient.prototype.getAllVersionsForOS = async function (device_os) {
 
 // For internal use only: returns the stored Map of device_os -> [device_os_version], downloading it on first use
 // and again after a clear. The returned Map and its arrays must not be modified.
-WmClient.prototype.getDeviceOsVerMap = async function () {
-    if (this.deviceOsVerMap.size > 0) {
-        return this.deviceOsVerMap
-    }
+WmClient.prototype.getDeviceOsVerMap = function () {
+    return this.sharedListDownload('deviceOsVerMap', 'deviceOsVerDownload', () => this.downloadDeviceOsVerMap())
+}
 
+// For internal use only: downloads the OS/version list and builds its Map
+WmClient.prototype.downloadDeviceOsVerMap = async function () {
     const allDevices = await http.get(this.createFullUrl('/v2/alldeviceosversions/json'), this.httpTimeout, CLIENT_USER_AGENT)
     const deviceOsVerMap = new Map()
     for (let i = 0; i < allDevices.length; i++) {
@@ -425,8 +429,36 @@ WmClient.prototype.getDeviceOsVerMap = async function () {
         }
         versions.push(allDevices[i].device_os_version)
     }
-    this.deviceOsVerMap = deviceOsVerMap
     return deviceOsVerMap
+}
+
+// For internal use only: returns the list stored in this[mapField], downloading it if the client has none.
+// Calls made while a download is in progress share it (this[downloadField] holds its promise), so the list is
+// downloaded once. A failed download is not kept: the next call downloads again. The list is stored only if the
+// caches were not cleared while it was downloaded (see cacheGeneration): it can belong to the old server data.
+WmClient.prototype.sharedListDownload = function (mapField, downloadField, download) {
+    if (this[mapField].size > 0) {
+        return Promise.resolve(this[mapField])
+    }
+    if (this[downloadField] !== undefined) {
+        return this[downloadField]
+    }
+    const generation = this.cacheGeneration
+    const pending = download()
+        .then((map) => {
+            if (generation === this.cacheGeneration) {
+                this[mapField] = map
+            }
+            return map
+        })
+        .finally(() => {
+            // clearCaches() may have dropped it already, and a new download may have started
+            if (this[downloadField] === pending) {
+                this[downloadField] = undefined
+            }
+        })
+    this[downloadField] = pending
+    return pending
 }
 
 // for internal use only
@@ -485,6 +517,9 @@ WmClient.prototype.clearCaches = function () {
 
     this.deviceMakesMap = new Map()
     this.deviceOsVerMap = new Map()
+    // Calls made from now on must not join a download of the old data
+    this.deviceMakesDownload = undefined
+    this.deviceOsVerDownload = undefined
     this.cacheGeneration++
     this.resetCacheStats()
 };
