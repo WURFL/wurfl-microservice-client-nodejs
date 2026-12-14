@@ -1,5 +1,11 @@
 3.5.0 - Dec 2026
 ------------------------------------
+Possible breaking changes:
+- The make/model and OS lists kept by the client (deviceMakesMap and deviceOsVerMap, returned by
+  getDeviceMakesMap() and getDeviceOsVerMap()) are Map objects instead of plain objects. They are not part of the
+  documented API: code that reads them must use get(), keys() and size
+
+Other changes:
 - The LRU cache keeps the use order in a linked list instead of moving entries in the Map on every hit.
   Cache hits no longer get slower when a few user agents make up a large share of the traffic (about 0.25 us per
   get() instead of 12-28 us with 28-50% of hits on the same key)
@@ -11,6 +17,11 @@
 - Fixed: a response with an ltime older than the client one (made by the server before its last reload) cleared
   the caches and moved the client back to the old ltime; only a later ltime clears the caches now (see README,
   "Server data reload")
+- Fixed: getAllDevicesForMake() and getAllVersionsForOS() treated the names of the properties of every JavaScript
+  object (constructor, toString, __proto__...) as existing makes and OSes: they returned wrong data or threw a
+  TypeError instead of the "does not exist" error
+- getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
+  per call instead of 17 ms
 - Documented that lookup results can be shared with the cache and must not be modified
 
 3.4.0 - Dec 2026

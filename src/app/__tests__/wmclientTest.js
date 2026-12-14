@@ -438,7 +438,7 @@ describeLive("Wm client", () => {
         expect(deviceMakes.length).toBeGreaterThan(0)
         expect(deviceMakes[0]).toBeDefined()
         // deviceMakesMap cache has been set
-        expect(Object.keys(client.deviceMakesMap).length).toBeGreaterThan(2000)
+        expect(client.deviceMakesMap.size).toBeGreaterThan(2000)
     })
     test('getAllDevicesForMake should retrieve an array of an aggregate containing model_names + marketing_names for the given Make', async () => {
         let modelMktName = await client.getAllDevicesForMake("Nokia")
@@ -464,7 +464,7 @@ describeLive("Wm client", () => {
         expect(oses.length).toBeGreaterThan(30)
         expect(oses[0]).toBeDefined()
         // deviceOsVerMap cache has been set
-        expect(Object.keys(client.deviceOsVerMap).length).toBeGreaterThan(30)
+        expect(client.deviceOsVerMap.size).toBeGreaterThan(30)
     })
     test('getAllVersionsForOS should retrieve an array of all devices device_os_version for a given device_os cap', async () => {
         let versionsForOS = await client.getAllVersionsForOS("Android")
@@ -623,6 +623,47 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
             const client = await createLiveClient()
             const device = await client.lookupRequest({ 'user-agent': IPHONE_UA })
             expect(device.capabilities.wurfl_id).toBe('apple_iphone_ver17')
+        })
+    })
+
+    // The make and OS names come from the caller: names of the properties every JavaScript object has
+    // must be unknown names like any other, not data of the client
+    describe('make and OS names that are Object properties', () => {
+        const names = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']
+        let c
+        beforeAll(async () => {
+            c = await createLiveClient()
+        })
+
+        test.each(names)('getAllDevicesForMake(%p) rejects with "does not exist"', async (name) => {
+            await expect(c.getAllDevicesForMake(name)).rejects.toThrow(`WM server error : ${name} does not exist`)
+        })
+
+        test.each(names)('getAllVersionsForOS(%p) rejects with "does not exist"', async (name) => {
+            await expect(c.getAllVersionsForOS(name)).rejects.toThrow(`WM server error : ${name} does not exist`)
+        })
+
+        test('changes to a returned list do not reach the client', async () => {
+            const devices = await c.getAllDevicesForMake('Apple')
+            const first = devices[0].modelName
+            devices[0].modelName = 'changed'
+            devices.push({ modelName: 'added', marketingName: '' })
+            const again = await c.getAllDevicesForMake('Apple')
+            expect(again[0].modelName).toBe(first)
+            expect(again.length).toBe(devices.length - 1)
+
+            const versions = await c.getAllVersionsForOS('Android')
+            versions.push('added')
+            expect(await c.getAllVersionsForOS('Android')).not.toContain('added')
+        })
+
+        test('they are not listed by getAllDeviceMakes and getAllOSes', async () => {
+            const makes = await c.getAllDeviceMakes()
+            const oses = await c.getAllOSes()
+            for (const name of names) {
+                expect(makes).not.toContain(name)
+                expect(oses).not.toContain(name)
+            }
         })
     })
 

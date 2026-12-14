@@ -47,8 +47,8 @@ function WmClient(scheme, host, port, baseURI) {
     this.uaCache = undefined
     this.devIdCache = undefined
     this.httpTimeout = DEFAULT_HTTP_TIMEOUT;
-    this.deviceMakesMap = {}
-    this.deviceOsVerMap = {}
+    this.deviceMakesMap = new Map()
+    this.deviceOsVerMap = new Map()
     // Incremented by each clearCaches(). A lookup result is cached only if no clear happened since its request
     // started, so a result of the old state (old capabilities, old server data) cannot enter the caches after a clear.
     this.cacheGeneration = 0
@@ -321,12 +321,10 @@ WmClient.prototype.getCapabilityCount = function (device) {
  * getAllDeviceMakes returns identity data for all devices in WM server
  * @return {Array} the list of the device makers
  */
-
 WmClient.prototype.getAllDeviceMakes = async function () {
-    let deviceMakes = await this.getDeviceMakesMap()
-    return Object.keys(deviceMakes)
+    const deviceMakesMap = await this.getDeviceMakesMap()
+    return Array.from(deviceMakesMap.keys())
 }
-
 
 /**
  * getAllDevicesForMake Returns an array of an aggregate containing model_names + marketing_names for the given Make.
@@ -334,41 +332,37 @@ WmClient.prototype.getAllDeviceMakes = async function () {
  * @return {Array} An aggregate containing model_names + marketing_names for the given Make
  */
 WmClient.prototype.getAllDevicesForMake = async function (make) {
-    let client = this
-    let deviceMakesMap = await client.getDeviceMakesMap()
-    let ob = deviceMakesMap[make]
-    if (isUndefinedOrNull(ob)) {
+    const deviceMakesMap = await this.getDeviceMakesMap()
+    const devices = deviceMakesMap.get(make)
+    if (devices === undefined) {
         throw new Error('WM server error : ' + make + ' does not exist')
     }
-    return ob
+    // A copy, so that changes made by the caller do not reach the stored list
+    return devices.map((d) => new model.JSONModelMktName(d.modelName, d.marketingName))
 }
-// For internal use only
+
+// For internal use only: returns the stored Map of brand_name -> [JSONModelMktName], downloading it on first use
+// and again after a clear. The returned Map and its arrays must not be modified.
 WmClient.prototype.getDeviceMakesMap = async function () {
-    let client = this;
-
-    // Check if we have a value for deviceMakesMap
-    if (!isUndefinedOrNull(client.deviceMakesMap) && Object.keys(client.deviceMakesMap).length > 0) {
-        // This returns a deep copy of make model, so that any changes to it are not reflected into our cached value
-        return JSON.parse(JSON.stringify(client.deviceMakesMap))
+    if (this.deviceMakesMap.size > 0) {
+        return this.deviceMakesMap
     }
 
-    let fullUrl = client.createFullUrl('/v2/alldevices/json')
-    let allDevices = await http.get(fullUrl, client.httpTimeout, CLIENT_USER_AGENT)
-
-    let deviceMakesMap = {}
+    const allDevices = await http.get(this.createFullUrl('/v2/alldevices/json'), this.httpTimeout, CLIENT_USER_AGENT)
+    const deviceMakesMap = new Map()
     for (let i = 0; i < allDevices.length; i++) {
-        let bn = allDevices[i].brand_name
-        if (isUndefinedOrNull(bn) || bn === null || bn === "") {
-            continue;
+        const bn = allDevices[i].brand_name
+        if (isUndefinedOrNull(bn) || bn === '') {
+            continue
         }
-
-        let modelMktName = new model.JSONModelMktName(allDevices[i].model_name, allDevices[i].marketing_name)
-        if (isUndefinedOrNull(deviceMakesMap[allDevices[i].brand_name])) {
-            deviceMakesMap[allDevices[i].brand_name] = [];
+        let devices = deviceMakesMap.get(bn)
+        if (devices === undefined) {
+            devices = []
+            deviceMakesMap.set(bn, devices)
         }
-        deviceMakesMap[allDevices[i].brand_name].push(modelMktName)
+        devices.push(new model.JSONModelMktName(allDevices[i].model_name, allDevices[i].marketing_name))
     }
-    client.deviceMakesMap = JSON.parse(JSON.stringify(deviceMakesMap))
+    this.deviceMakesMap = deviceMakesMap
     return deviceMakesMap
 }
 
@@ -377,8 +371,8 @@ WmClient.prototype.getDeviceMakesMap = async function () {
  * @return {Array} list of device OSes
  */
 WmClient.prototype.getAllOSes = async function () {
-    let devOsVerMap = await this.getDeviceOsVerMap()
-    return Object.keys(devOsVerMap)
+    const devOsVerMap = await this.getDeviceOsVerMap()
+    return Array.from(devOsVerMap.keys())
 }
 
 /**
@@ -386,44 +380,37 @@ WmClient.prototype.getAllOSes = async function () {
  * @param {string} device_os device OS name for which you want to get the list of versions
  */
 WmClient.prototype.getAllVersionsForOS = async function (device_os) {
-    let devOsVerMap = await this.getDeviceOsVerMap()
-
-    let ob = devOsVerMap[device_os]
-    if (isUndefinedOrNull(ob)) {
+    const devOsVerMap = await this.getDeviceOsVerMap()
+    const versions = devOsVerMap.get(device_os)
+    if (versions === undefined) {
         throw new Error('WM server error : ' + device_os + ' does not exist')
     }
-    // Filter function strips all empty elements
-    ob = ob.filter(function (element) {
-        return element !== ''
-    })
-    return ob
+    // filter() strips all empty elements, and returns a new array
+    return versions.filter((element) => element !== '')
 }
 
-// for internal use only
+// For internal use only: returns the stored Map of device_os -> [device_os_version], downloading it on first use
+// and again after a clear. The returned Map and its arrays must not be modified.
 WmClient.prototype.getDeviceOsVerMap = async function () {
-
-    let client = this
-    // Check if we have a value for deviceMakesMap
-    if (!isUndefinedOrNull(client.deviceOsVerMap) && Object.keys(client.deviceOsVerMap).length > 0) {
-        // This returns a deep copy of make model, so that any changes to it are not reflected into our cached value
-        return JSON.parse(JSON.stringify(client.deviceOsVerMap))
+    if (this.deviceOsVerMap.size > 0) {
+        return this.deviceOsVerMap
     }
 
-    let fullUrl = client.createFullUrl('/v2/alldeviceosversions/json')
-    const allDevices = await http.get(fullUrl, client.httpTimeout, CLIENT_USER_AGENT)
-    let deviceOsVerMap = {};
+    const allDevices = await http.get(this.createFullUrl('/v2/alldeviceosversions/json'), this.httpTimeout, CLIENT_USER_AGENT)
+    const deviceOsVerMap = new Map()
     for (let i = 0; i < allDevices.length; i++) {
-        let os = allDevices[i].device_os
-        if (isUndefinedOrNull(os) || os === null || os === "") {
+        const os = allDevices[i].device_os
+        if (isUndefinedOrNull(os) || os === '') {
             continue
         }
-        if (isUndefinedOrNull(deviceOsVerMap[os])) {
-            deviceOsVerMap[os] = []
+        let versions = deviceOsVerMap.get(os)
+        if (versions === undefined) {
+            versions = []
+            deviceOsVerMap.set(os, versions)
         }
-        deviceOsVerMap[os].push(allDevices[i].device_os_version)
+        versions.push(allDevices[i].device_os_version)
     }
-
-    client.deviceOsVerMap = JSON.parse(JSON.stringify(deviceOsVerMap))
+    this.deviceOsVerMap = deviceOsVerMap
     return deviceOsVerMap
 }
 
@@ -481,8 +468,8 @@ WmClient.prototype.clearCaches = function () {
         this.devIdCache.reset()
     }
 
-    this.deviceMakesMap = {}
-    this.deviceOsVerMap = {}
+    this.deviceMakesMap = new Map()
+    this.deviceOsVerMap = new Map()
     this.cacheGeneration++
     this.resetCacheStats()
 };
