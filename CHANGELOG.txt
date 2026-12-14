@@ -33,6 +33,11 @@ Other changes:
 - Fixed: concurrent calls of the make/model and OS methods on a client without the list downloaded it once per
   call: they share one download now, and a failed download is not kept. A list downloaded while the caches were
   cleared (server reload, capability change) is not kept by the client
+- Fixed create() arguments: an undefined or null scheme threw a TypeError (it means http now, like an empty one);
+  schemes in upper case ("HTTP") or copied from a URL ("http://") were rejected (they are accepted now); schemes
+  that only start with "http" ("httpx") were accepted and failed at the first request (create() rejects them with
+  "Unknown protocol" now); leading and trailing slashes of baseURI doubled the slashes in the URLs (they are
+  ignored now, as in the Go client)
 - getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
   per call instead of 17 ms
 - Documented that lookup results can be shared with the cache and must not be modified

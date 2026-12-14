@@ -37,8 +37,9 @@ function WmClient(scheme, host, port, baseURI) {
     this.scheme = scheme
     this.host = host
     this.port = port
-    // baseURI is optional: an undefined or null value means no extra path
-    this.baseURI = isUndefinedOrNull(baseURI) ? '' : baseURI
+    // baseURI is optional: an undefined or null value means no extra path. Leading and trailing slashes are
+    // removed, as in the Go client: createPath adds them, so "/wm/" and "wm" give the same URL
+    this.baseURI = isUndefinedOrNull(baseURI) ? '' : String(baseURI).replace(/^\/+|\/+$/g, '')
     this.importantHeaders
     this.virtualCaps = []
     this.staticCaps = []
@@ -124,10 +125,11 @@ WmClient.prototype.getInfo = async function () {
 
 /**
  * Creates a WMClient
- * @param scheme {string} protocol scheme (http or https)
+ * @param scheme {string} protocol scheme: http or https, in any case, optionally followed by ":" or "://"
+ * (optional: without it http is used)
  * @param host {string} IP of the WURFL Microservice server
  * @param port {string} port number of the WURFL Microservice server (optional: without it the scheme default is used)
- * @param baseURI {string} additional part of the path (optional)
+ * @param baseURI {string} additional part of the path (optional; leading and trailing slashes are ignored)
  * @return {WmClient} the client object to use for accessing WM server
  */
 async function create(scheme, host, port, baseURI) {
@@ -135,22 +137,7 @@ async function create(scheme, host, port, baseURI) {
     if (isUndefinedOrNull(host) || host === '') {
         throw new Error('Invalid URL: the host is empty')
     }
-    let sc = scheme
-    if (scheme.length > 0) {
-        sc = scheme
-        if (!sc.startsWith('http') && !sc.startsWith('https')){
-            throw new Error(`Unknown protocol ${sc}`)
-        }
-
-
-        if (!sc.endsWith(":")) {
-            sc += ":"
-        }
-    } else {
-        sc = 'http:'
-    }
-
-    const client = new WmClient(sc, host, port, baseURI);
+    const client = new WmClient(normalizeScheme(scheme), host, port, baseURI);
     let info = await client.getInfo()
     client.importantHeaders = info.importantHeaders
     client.staticCaps = info.staticCaps
@@ -158,6 +145,19 @@ async function create(scheme, host, port, baseURI) {
     client.staticCaps.sort()
     client.virtualCaps.sort()
     return client
+}
+
+// internal use only: returns the scheme as the URL needs it, "http:" or "https:". Schemes are case-insensitive,
+// and the ":" or "://" that follows the name in a URL is accepted. An undefined, null or empty scheme gives http.
+function normalizeScheme(scheme) {
+    if (isUndefinedOrNull(scheme) || scheme === '') {
+        return 'http:'
+    }
+    const name = String(scheme).toLowerCase().replace(/:(\/\/)?$/, '')
+    if (name !== 'http' && name !== 'https') {
+        throw new Error(`Unknown protocol ${scheme}`)
+    }
+    return name + ':'
 }
 
 const checkData = (jsonInfoData) => {

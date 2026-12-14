@@ -29,6 +29,8 @@ const createLiveClient = () => wmClient.create(WM.scheme, WM.host, WM.port, WM.b
 // lookupRequest only reads the request's headers: Node lowercases their names
 const nodeRequest = (headers) => ({ headers })
 const describeLive = process.env.WM_LIVE === '1' ? describe : describe.skip
+// Make and OS names that do not exist, including names of the properties every JavaScript object has
+const UNKNOWN_NAMES = ['NotExists', 'constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']
 
 let client;
 describeLive("Wm client", () => {
@@ -52,31 +54,30 @@ describeLive("Wm client", () => {
         }
     })
 
-    test('create client should work when schema is provided without the column', async () => {
-        let wm = await wmClient.create(WM.scheme.replace(':', ''), WM.host, WM.port, WM.baseURI)
-        expect(wm.importantHeaders.length).toBeGreaterThan(0)
-        expect(wm.virtualCaps.length).toBeGreaterThan(0)
-        expect(wm.staticCaps.length).toBeGreaterThan(0)
-    });
+    // The scheme can be given without the colon, in any case (URL schemes are case-insensitive), and with "://"
+    // as copied from a URL: the client builds the same URL as with the plain scheme
+    const schemeName = WM.scheme.replace(':', '')
+    test.each([schemeName, schemeName.toUpperCase(), schemeName.toUpperCase() + ':', schemeName + '://', schemeName.toUpperCase() + '://'])(
+        'create client should work when the scheme is given as %p', async (scheme) => {
+            let wm = await wmClient.create(scheme, WM.host, WM.port, WM.baseURI)
+            expect(wm.importantHeaders.length).toBeGreaterThan(0)
+            expect(wm.virtualCaps.length).toBeGreaterThan(0)
+            expect(wm.staticCaps.length).toBeGreaterThan(0)
+            expect(wm.createFullUrl('/v2/getinfo/json')).toBe((await createLiveClient()).createFullUrl('/v2/getinfo/json'))
+        })
 
     // The default scheme is http, so this needs a plain http server
     const testHttpOnly = WM.scheme === 'http:' ? test : test.skip
-    testHttpOnly('create client should pass when schema is not passed, defaulting to http', async () => {
-        let wm = await wmClient.create('', WM.host, WM.port, WM.baseURI)
+    testHttpOnly.each(['', undefined, null])('create client should pass when the scheme is %p, defaulting to http', async (scheme) => {
+        let wm = await wmClient.create(scheme, WM.host, WM.port, WM.baseURI)
+        expect(wm.createFullUrl('/v2/getinfo/json')).toMatch(/^http:\/\//)
         expect(wm.importantHeaders.length).toBeGreaterThan(0)
         expect(wm.virtualCaps.length).toBeGreaterThan(0)
         expect(wm.staticCaps.length).toBeGreaterThan(0)
     })
-    test('client create should throw error when protocol is not supported', async () => {
-        let exc = false
-        try {
-            await wmClient.create('smtp', WM.host, WM.port, WM.baseURI)
-        } catch (error) {
-            exc = true
-            expect(error.message).toContain('Unknown protocol')
-            expect(error.message).toContain('smtp')
-        }
-        expect(exc).toBeTruthy()
+    // Only http and https: a scheme that merely starts with "http" is rejected too, by create(), before any request
+    test.each(['smtp', 'ftp', 'httpx', 'https2', 'http-proxy'])('client create should throw error when protocol %p is not supported', async (scheme) => {
+        await expect(wmClient.create(scheme, WM.host, WM.port, WM.baseURI)).rejects.toThrow(`Unknown protocol ${scheme}`)
     })
     test('should throw error when schema, host and port are all empty', async () => {
         let exc = false
@@ -448,15 +449,9 @@ describeLive("Wm client", () => {
         expect(modelMktName[0].modelName.length).toBeGreaterThan(0)
         expect(modelMktName.length).toBeGreaterThan(700)
     })
-    test('getAllDevicesForMake should throw an error for the given Make if not exists', async () => {
-        let devicesForMake
-        try {
-            devicesForMake = await client.getAllDevicesForMake("NotExists")
-        } catch (error) {
-            expect(error).toBeDefined()
-            expect(error.message).toContain('does not exist')
-        }
-        expect(devicesForMake).toBeUndefined()
+    // Names of the properties every JavaScript object has are unknown names like any other
+    test.each(UNKNOWN_NAMES)('getAllDevicesForMake should throw an error for the given Make %p if not exists', async (make) => {
+        await expect(client.getAllDevicesForMake(make)).rejects.toThrow(`WM server error : ${make} does not exist`)
     })
     test('getAllOSes should retrieve a json array holding all devices device_os capabilities', async () => {
         let oses = await client.getAllOSes()
@@ -473,15 +468,8 @@ describeLive("Wm client", () => {
         // The client must strip empty OS versions from array
         expect(versionsForOS.includes('')).toBeFalsy()
     })
-    test('getAllVersionsForOS should throw an error for the given Os if not exists', async () => {
-        let exc = false
-        try {
-            await client.getAllVersionsForOS("NotExists")
-        } catch (error) {
-            exc = true
-            expect(error.message).toContain('does not exist')
-        }
-        expect(exc).toBeTruthy()
+    test.each(UNKNOWN_NAMES)('getAllVersionsForOS should throw an error for the given Os %p if not exists', async (os) => {
+        await expect(client.getAllVersionsForOS(os)).rejects.toThrow(`WM server error : ${os} does not exist`)
     })
     test('setHTTPTimeout should change internal HTTP timeout ', async () => {
         client.setHTTPTimeout(-1)
@@ -532,10 +520,12 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
             expect((await client.lookupUserAgent(IPHONE_UA)).capabilities.wurfl_id).toBe('apple_iphone_ver17')
         })
 
-        test('baseURI undefined or null behaves like an empty one', async () => {
-            const c1 = await wmClient.create(WM.scheme, WM.host, WM.port, undefined)
-            const c2 = await wmClient.create(WM.scheme, WM.host, WM.port, null)
-            expect(c1.createFullUrl('/v2/getinfo/json')).toBe(c2.createFullUrl('/v2/getinfo/json'))
+        // Leading and trailing slashes of baseURI are removed, as in the Go client: "/" is no base path
+        test.each([undefined, null, '/', '//'])('baseURI %p behaves like an empty one', async (baseURI) => {
+            const client = await wmClient.create(WM.scheme, WM.host, WM.port, baseURI)
+            const plain = await wmClient.create(WM.scheme, WM.host, WM.port, '')
+            expect(client.createFullUrl('/v2/getinfo/json')).toBe(plain.createFullUrl('/v2/getinfo/json'))
+            expect((await client.lookupUserAgent(IPHONE_UA)).capabilities.wurfl_id).toBe('apple_iphone_ver17')
         })
 
         test('an empty port does not leave a dangling colon in the URL', async () => {
@@ -758,22 +748,9 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
         })
     })
 
-    describe('make and OS names that are Object properties', () => {
-        const names = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']
-        let c
-        beforeAll(async () => {
-            c = await createLiveClient()
-        })
-
-        test.each(names)('getAllDevicesForMake(%p) rejects with "does not exist"', async (name) => {
-            await expect(c.getAllDevicesForMake(name)).rejects.toThrow(`WM server error : ${name} does not exist`)
-        })
-
-        test.each(names)('getAllVersionsForOS(%p) rejects with "does not exist"', async (name) => {
-            await expect(c.getAllVersionsForOS(name)).rejects.toThrow(`WM server error : ${name} does not exist`)
-        })
-
+    describe('device makes and models', () => {
         test('changes to a returned list do not reach the client', async () => {
+            const c = await createLiveClient()
             const devices = await c.getAllDevicesForMake('Apple')
             const first = devices[0].modelName
             devices[0].modelName = 'changed'
@@ -787,17 +764,16 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
             expect(await c.getAllVersionsForOS('Android')).not.toContain('added')
         })
 
-        test('they are not listed by getAllDeviceMakes and getAllOSes', async () => {
+        test('names of Object properties are not listed by getAllDeviceMakes and getAllOSes', async () => {
+            const c = await createLiveClient()
             const makes = await c.getAllDeviceMakes()
             const oses = await c.getAllOSes()
-            for (const name of names) {
+            for (const name of UNKNOWN_NAMES) {
                 expect(makes).not.toContain(name)
                 expect(oses).not.toContain(name)
             }
         })
-    })
 
-    describe('device makes and models', () => {
         // The server leaves marketing_name out when a device has none: it must be an empty string, not undefined
         test('marketingName is always a string, empty when the device has none', async () => {
             const client = await createLiveClient()

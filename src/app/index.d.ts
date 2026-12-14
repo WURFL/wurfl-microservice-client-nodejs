@@ -116,8 +116,8 @@ export interface WmClient {
 
 /**
  * Creates a client and loads the server info.
- * @param scheme "http" or "https" (the trailing ":" is optional; empty means http)
+ * @param scheme "http" or "https", in any case, optionally followed by ":" or "://"; empty, null or undefined means http
  * @param port the port number; empty or omitted for the default one of the scheme
- * @param baseURI extra path in front of the API paths (optional)
+ * @param baseURI extra path in front of the API paths (optional; leading and trailing slashes are ignored)
  */
-export function create(scheme: string, host: string, port?: string, baseURI?: string): Promise<WmClient>;
+export function create(scheme: string | null | undefined, host: string, port?: string, baseURI?: string): Promise<WmClient>;

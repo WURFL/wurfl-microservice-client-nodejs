@@ -184,6 +184,13 @@ describe('create and getInfo', () => {
         await expect(wmClient.create('', '', '', '')).rejects.toThrow('Invalid URL')
     })
 
+    // The live server has no base path: the stub shows the path the client asks for (it answers 404 to it).
+    // Leading and trailing slashes of baseURI are removed, as in the Go client.
+    test.each(['wm', '/wm', 'wm/', '/wm/', '//wm//'])('the baseURI %p asks for /wm/v2/getinfo/json', async (baseURI) => {
+        await expect(wmClient.create('http:', '127.0.0.1', port, baseURI)).rejects.toThrow('status code 404')
+        expect(Object.keys(stub.calls)).toEqual(['GET /wm/v2/getinfo/json'])
+    })
+
     test('does not leak globals', async () => {
         await create()
         expect(globalThis.checkData).toBeUndefined()
