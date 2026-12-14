@@ -644,17 +644,52 @@ WmClient.prototype.getUserAgentCacheKey = function (headers) {
     return cacheKey
 }
 
+const ANSIC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const ANSIC_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( ?\d\d?) (\d\d):(\d\d):(\d\d) (\d{4})$/
+
 /**
- * clearCachesIfNeeded - clears the caches if the given load time of the server data differs from the one stored
- * in the client, and stores the new one
+ * parseLtime - reads a load time in the server format, Go's time.ANSIC (e.g. "Thu Dec 10 08:57:48 2026",
+ * the day padded with a space). The value has no time zone: it is read as UTC, which is enough to compare
+ * two values of the same server.
+ * @param ltime {string} the load time
+ * @return {number} milliseconds since the epoch, or NaN if ltime is not in that format
+ */
+function parseLtime(ltime) {
+    const m = typeof ltime === 'string' ? ANSIC_RE.exec(ltime) : null
+    if (m === null) {
+        return NaN
+    }
+    const month = ANSIC_MONTHS.indexOf(m[1])
+    const [day, hours, minutes, seconds, year] = [m[2], m[3], m[4], m[5], m[6]].map(Number)
+    const t = Date.UTC(year, month, day, hours, minutes, seconds)
+    const d = new Date(t)
+    // Reject out-of-range values (Feb 30, 25:00:00...), which Date.UTC would roll over
+    if (d.getUTCDate() !== day || d.getUTCMonth() !== month || d.getUTCHours() !== hours ||
+        d.getUTCMinutes() !== minutes || d.getUTCSeconds() !== seconds) {
+        return NaN
+    }
+    return t
+}
+
+/**
+ * clearCachesIfNeeded - clears the caches if the given load time of the server data is later than the one stored
+ * in the client, and stores the new one.
+ * If both values are in the server format, only a later ltime clears: an earlier one comes from a response made
+ * before the last reload and is ignored. If one of them is not, any change clears.
  * @param ltime {string} load time of the WURFL data on the server. An undefined, null or empty value carries no
  * information (the server sends an empty one with its error answers): it is ignored, and the caches are kept.
  */
 WmClient.prototype.clearCachesIfNeeded = function (ltime) {
-    if (!isUndefinedOrNull(ltime) && ltime !== '' && ltime !== this.ltime) {
-        this.clearCaches()
-        this.ltime = ltime
+    if (isUndefinedOrNull(ltime) || ltime === '' || ltime === this.ltime) {
+        return
     }
+    const t = parseLtime(ltime)
+    const clientT = parseLtime(this.ltime)
+    if (!isNaN(t) && !isNaN(clientT) && t <= clientT) {
+        return
+    }
+    this.clearCaches()
+    this.ltime = ltime
 }
 
 /**

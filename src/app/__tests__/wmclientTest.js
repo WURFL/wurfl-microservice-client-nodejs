@@ -657,6 +657,47 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
         })
     })
 
+    describe('older ltime', () => {
+        // ltime is in Go's time.ANSIC format, e.g. "Fri Dec 11 08:19:31 2026" (the day is padded with a space)
+        const toAnsic = (d) => {
+            const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+            const p2 = (n) => String(n).padStart(2, '0')
+            return `${days[d.getUTCDay()]} ${months[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, ' ')} ` +
+                `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())} ${d.getUTCFullYear()}`
+        }
+        const shift = (ltime, days) => toAnsic(new Date(Date.parse(ltime.replace(/ +/g, ' ') + ' UTC') + days * 86400000))
+
+        // An ltime older than the client one comes from a response made before the last server reload:
+        // it must not clear the caches, nor move the client ltime back (the next response would clear them again)
+        test('clearCachesIfNeeded ignores an ltime older than the client one', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            await client.lookupUserAgent(IPHONE_UA)
+            await client.lookupDeviceID('apple_iphone_ver17')
+            const ltime = client.ltime
+            expect(shift(ltime, 0)).toBe(ltime) // the helper reproduces the server format
+            expect(client.getActualCacheSizes()).toEqual([1, 1])
+
+            client.clearCachesIfNeeded(shift(ltime, -1))
+
+            expect(client.getActualCacheSizes()).toEqual([1, 1])
+            expect(client.ltime).toBe(ltime)
+        })
+
+        test('clearCachesIfNeeded clears the caches for an ltime later than the client one', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(100)
+            await client.lookupUserAgent(IPHONE_UA)
+            const later = shift(client.ltime, 1)
+
+            client.clearCachesIfNeeded(later)
+
+            expect(client.getActualCacheSizes()).toEqual([0, 0])
+            expect(client.ltime).toBe(later)
+        })
+    })
+
     describe('caching design', () => {
         test('device-id lookups never touch the user-agent cache key code path', async () => {
             const client = await createLiveClient()

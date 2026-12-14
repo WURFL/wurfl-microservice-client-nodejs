@@ -8,6 +8,9 @@
   "a"+"bc"), so a lookup could return the device cached for another set of headers
 - Fixed: a lookup in progress while the requested capabilities changed, or while the caches were cleared, cached
   its result for the old state, so later lookups of the same device returned the old capabilities
+- Fixed: a response with an ltime older than the client one (made by the server before its last reload) cleared
+  the caches and moved the client back to the old ltime; only a later ltime clears the caches now (see README,
+  "Server data reload")
 - Documented that lookup results can be shared with the cache and must not be modified
 
 3.4.0 - Dec 2026

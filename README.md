@@ -259,6 +259,22 @@ await client.lookupUserAgent(userAgent)
 console.log(client.getCacheStats())   // { userAgentCacheHits: 1, userAgentCacheMisses: 1, deviceIdCacheHits: 0, ... }
 ```
 
+## Server data reload
+
+Each WM server response contains `ltime`, the time when the server loaded its WURFL data (for example
+`Thu Dec 10 08:57:48 2026`). When the client sees a later `ltime`, it clears its caches, the make/model and
+OS lists, and the cache statistics.
+
+- The client sees `ltime` only in lookups answered by the server (not from the cache) and in `getInfo()`.
+  A client whose lookups are all cache hits does not see a reload: call `getInfo()` from time to time to detect it.
+- An earlier `ltime` comes from a response that the server made before its last reload. The client ignores it
+  and does not cache that result.
+- `ltime` is in the server's local time and has no time zone: all the WM servers that one client uses must run
+  in the same time zone. With several servers, the client clears its caches once for each new load time.
+- A reload in the same second as the previous one is not detected. If the server clock goes back, the client
+  ignores reloads until the clock passes the last `ltime`.
+- If `ltime` is not in this format, any change of the value clears the caches.
+
 ## Running the tests
 
 ```bash

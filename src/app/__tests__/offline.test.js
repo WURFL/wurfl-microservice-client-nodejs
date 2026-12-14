@@ -23,7 +23,25 @@ function resetStub() {
         info: null,
         // User-Agent header of every request received
         userAgents: [],
+        // Set by holdNext(): the next request to that endpoint is answered with the data of the moment it arrives,
+        // but the answer is sent only when the test releases it
+        hold: null,
     }
+}
+
+// Holds the next request to the given endpoint (e.g. 'POST /v2/lookupuseragent/json'), see stub.hold.
+// arrived resolves when the request reaches the stub; release() sends the answer.
+function holdNext(key) {
+    let arrived
+    let release
+    const hold = {
+        key,
+        arrived: new Promise((resolve) => { arrived = resolve }),
+        released: new Promise((resolve) => { release = resolve }),
+    }
+    hold.markArrived = arrived
+    stub.hold = hold
+    return { arrived: hold.arrived, release }
 }
 
 function device(wurflId) {
@@ -98,6 +116,17 @@ beforeAll(async () => {
                 stub.bodies.push(body)
             }
             const route = routes[key]
+            if (stub.hold && stub.hold.key === key && route) {
+                const hold = stub.hold
+                stub.hold = null
+                const json = JSON.stringify(route(body))
+                hold.markArrived()
+                hold.released.then(() => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' })
+                    res.end(json)
+                })
+                return
+            }
             setTimeout(() => {
                 if (stub.fail || !route) {
                     res.writeHead(stub.fail ? 500 : 404, { 'Content-Type': 'application/json' })
@@ -283,6 +312,38 @@ describe('caches', () => {
         await client.getInfo()
         expect(client.uaCache.itemCount).toBe(0)
         expect(client.devIdCache.itemCount).toBe(0)
+    })
+
+    // A reload on demand and a response that arrives late can't be produced with the live server.
+    // A response from before a reload that arrives after it must not move the client back to the old ltime,
+    // must not clear the caches, and must not be cached.
+    test('a late response from before a reload is returned but changes nothing', async () => {
+        const T1 = 'Thu Oct  1 10:00:00 2026'
+        const T2 = 'Fri Oct  2 10:00:00 2026'
+        const OTHER_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+        const UA_PATH = 'POST /v2/lookupuseragent/json'
+        stub.ltime = T1
+        const client = await create()
+        client.setCacheSize(10)
+
+        const held = holdNext(UA_PATH)
+        const late = client.lookupUserAgent(UA)
+        await held.arrived // the server answered with T1, the answer is not delivered yet
+
+        stub.ltime = T2 // server reload
+        await client.getInfo()
+        expect(client.ltime).toBe(T2)
+        await client.lookupUserAgent(OTHER_UA)
+        expect(client.uaCache.itemCount).toBe(1)
+
+        held.release()
+        expect((await late).ltime).toBe(T1)
+
+        expect(client.ltime).toBe(T2) // not moved back
+        expect(client.uaCache.itemCount).toBe(1) // not cleared, and the late result not cached
+        const calls = stub.calls[UA_PATH]
+        expect((await client.lookupUserAgent(UA)).ltime).toBe(T2)
+        expect(stub.calls[UA_PATH]).toBe(calls + 1) // asked the server again
     })
 
     test('device makes and OS versions are fetched once', async () => {
