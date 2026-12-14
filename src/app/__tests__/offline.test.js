@@ -26,6 +26,8 @@ function resetStub() {
         // Set by holdNext(): the next request to that endpoint is answered with the data of the moment it arrives,
         // but the answer is sent only when the test releases it
         hold: null,
+        // When set, every request gets HTTP 200 with this text as an HTML page instead of the JSON answer
+        htmlBody: null,
     }
 }
 
@@ -116,6 +118,11 @@ beforeAll(async () => {
                 stub.bodies.push(body)
             }
             const route = routes[key]
+            if (stub.htmlBody !== null) {
+                res.writeHead(200, { 'Content-Type': 'text/html' })
+                res.end(stub.htmlBody)
+                return
+            }
             if (stub.hold && stub.hold.key === key && route) {
                 const hold = stub.hold
                 stub.hold = null
@@ -221,6 +228,64 @@ describe('lookupRequest', () => {
         await client.lookupUserAgent(UA)
         expect(stub.bodies[0].requested_caps).toEqual(['brand_name'])
         expect(stub.bodies[0].requested_vcaps).toEqual(['form_factor'])
+    })
+})
+
+// A server that is not the WM server (a proxy error page, a web server on the wrong port or base URI) can answer
+// HTTP 200 with a page that is not JSON. The live WM server always answers JSON, so these use the stub.
+// Every method must reject with an error that names the request, and nothing may be cached.
+describe('HTTP 200 answers that are not JSON', () => {
+    const PAGE = '<html><body>Welcome to nginx!</body></html>'
+    const notJson = (where) => new RegExp(`^${where}: .*not JSON`)
+
+    test('create rejects with a clear error, not a TypeError', async () => {
+        stub.htmlBody = PAGE
+        const error = await create().then(() => undefined, (e) => e)
+        expect(error).toBeInstanceOf(Error)
+        expect(error).not.toBeInstanceOf(TypeError)
+        expect(error.message).toMatch(notJson('GET /v2/getinfo/json'))
+    })
+
+    test('getInfo rejects', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.getInfo()).rejects.toThrow(notJson('GET /v2/getinfo/json'))
+    })
+
+    test('lookupUserAgent rejects and caches nothing', async () => {
+        const client = await create()
+        client.setCacheSize(10)
+        stub.htmlBody = PAGE
+        await expect(client.lookupUserAgent(UA)).rejects.toThrow(notJson('POST /v2/lookupuseragent/json'))
+        expect(client.getActualCacheSizes()).toEqual([0, 0])
+    })
+
+    test('lookupHeaders rejects', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.lookupHeaders({ 'User-Agent': UA })).rejects.toThrow(notJson('POST /v2/lookuprequest/json'))
+    })
+
+    test('lookupDeviceID rejects and caches nothing', async () => {
+        const client = await create()
+        client.setCacheSize(10)
+        stub.htmlBody = PAGE
+        await expect(client.lookupDeviceID('samsung_sm_s928b_ver1')).rejects.toThrow(notJson('POST /v2/lookupdeviceid/json'))
+        expect(client.getActualCacheSizes()).toEqual([0, 0])
+    })
+
+    test('getAllDeviceMakes and getAllDevicesForMake reject', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.getAllDeviceMakes()).rejects.toThrow(notJson('GET /v2/alldevices/json'))
+        await expect(client.getAllDevicesForMake('Samsung')).rejects.toThrow(notJson('GET /v2/alldevices/json'))
+    })
+
+    test('getAllOSes and getAllVersionsForOS reject', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.getAllOSes()).rejects.toThrow(notJson('GET /v2/alldeviceosversions/json'))
+        await expect(client.getAllVersionsForOS('Android')).rejects.toThrow(notJson('GET /v2/alldeviceosversions/json'))
     })
 })
 

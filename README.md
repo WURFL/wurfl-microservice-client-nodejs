@@ -225,6 +225,9 @@ A failed request rejects with an `Error`: `error.message` starts with the reques
 `POST /v2/lookupuseragent/json: Request failed with status code 500` or
 `GET /v2/getinfo/json: connect ECONNREFUSED 127.0.0.1:8080`, and for an
 HTTP error status `error.response` holds `status`, `statusText` and `data`.
+An answer that is not JSON (for example a proxy page, or a web server on the wrong port or base URI) rejects too,
+with a message like `GET /v2/getinfo/json: the answer is not JSON (Content-Type text/html): <html>...`
+that shows the start of the answer; `error.response.data` holds all of it.
 
 ## Counting the capabilities of a device
 

@@ -70,10 +70,12 @@ async function request(method, url, body, timeout, userAgent) {
     }
 
     let data = text
+    let parseError
     try {
         data = JSON.parse(text)
-    } catch (ignored) {
-        // Not JSON: return the text as it is
+    } catch (e) {
+        // Not JSON: an error answer keeps the text in error.response.data (see below)
+        parseError = e
     }
 
     if (!response.ok) {
@@ -81,8 +83,20 @@ async function request(method, url, body, timeout, userAgent) {
         error.response = { status: response.status, statusText: response.statusText, data: data }
         throw error
     }
+    if (parseError !== undefined) {
+        // A successful answer that is not JSON does not come from the WM server (e.g. a proxy page, or a web
+        // server on the wrong port or base URI): show the start of it, it tells what answered
+        const contentType = response.headers.get('content-type') || 'none'
+        const start = text.length > MAX_TEXT_IN_ERROR ? text.slice(0, MAX_TEXT_IN_ERROR) + '...' : text
+        const error = wrapError(`${where}: the answer is not JSON (Content-Type ${contentType}): ${start}`, 'ERR_BAD_RESPONSE', parseError)
+        error.response = { status: response.status, statusText: response.statusText, data: text }
+        throw error
+    }
     return data
 }
+
+// Characters of a non-JSON answer shown in the error message
+const MAX_TEXT_IN_ERROR = 100
 
 function wrapError(message, code, cause) {
     const error = new Error(message, cause ? { cause } : undefined)
