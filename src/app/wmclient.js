@@ -589,12 +589,24 @@ WmClient.prototype.getActualCacheSizes = function () {
 }
 
 /**
- * setCacheSize : set UA cache size
- * @param uaMaxEntries {int} max size of the cache
+ * setCacheSize - creates new, empty caches: the user-agent cache with the given size, the device ID cache with a
+ * fixed size of 20000 entries. As in the Go client, a negative size keeps nothing in the user-agent cache (every
+ * user-agent lookup asks the server and counts as a miss), and 0 sets no limit. A string holding an integer
+ * ("1000") is read as that number; any other value (undefined, null, NaN, a fraction...) sets no limit.
+ * @param uaMaxEntries {int} maximum number of entries of the user-agent cache
  */
 WmClient.prototype.setCacheSize = function (uaMaxEntries) {
-    this.uaCache = LRU(uaMaxEntries)
+    this.uaCache = LRU(userAgentCacheMax(uaMaxEntries))
     this.devIdCache = LRU(20000) // Device ID uses a fixed size
+}
+
+// internal use only: the LRU maximum for the size given to setCacheSize (see there)
+function userAgentCacheMax(size) {
+    const n = typeof size === 'string' && size.trim() !== '' ? Number(size) : size
+    if (!Number.isInteger(n) || n === 0) {
+        return Infinity
+    }
+    return n < 0 ? 0 : n
 }
 
 // internal use only

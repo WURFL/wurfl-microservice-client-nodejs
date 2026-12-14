@@ -61,12 +61,17 @@ export interface WmClient {
     importantHeaders: string[];
     staticCaps: string[];
     virtualCaps: string[];
+    /** @internal Client bookkeeping, not part of the API: it may change or be hidden in a future release. */
     reqStaticCaps: string[] | null;
+    /** @internal Client bookkeeping, not part of the API: it may change or be hidden in a future release. */
     reqVCaps: string[] | null;
+    /** @internal Client bookkeeping, not part of the API: it may change or be hidden in a future release. */
     uaCache: DeviceCache | undefined;
+    /** @internal Client bookkeeping, not part of the API: it may change or be hidden in a future release. */
     devIdCache: DeviceCache | undefined;
     /** HTTP timeout in milliseconds (default 10000). */
     httpTimeout: number;
+    /** @internal Client bookkeeping, not part of the API: it may change or be hidden in a future release. */
     ltime?: string;
 
     getInfo(): Promise<JSONInfoData>;
@@ -98,10 +103,14 @@ export interface WmClient {
     getAllOSes(): Promise<string[]>;
     getAllVersionsForOS(deviceOs: string): Promise<string[]>;
 
-    /** Enables the device caches: uaMaxEntries for lookups by headers, 20000 for lookups by WURFL ID. */
+    /**
+     * Enables the device caches, replacing the current ones with new, empty ones: uaMaxEntries for lookups by
+     * headers, 20000 for lookups by WURFL ID. A negative size keeps nothing in the user-agent cache, 0 sets no limit.
+     */
     setCacheSize(uaMaxEntries: number): void;
     /** Empties the caches and resets the cache statistics. */
     clearCaches(): void;
+    /** @internal Client bookkeeping, not part of the API: it may change or be hidden in a future release. */
     clearCachesIfNeeded(ltime: string | undefined): void;
     /** Hits and misses of the caches since the last reset, and when that was (Unix time, in seconds). */
     getCacheStats(): CacheStats;

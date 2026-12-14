@@ -464,6 +464,21 @@ describe('caches', () => {
         expect(stub.calls[path]).toBe(2) // downloaded again
     })
 
+    // Only reads the limit setCacheSize gives the user-agent cache: no server answer is involved.
+    // Integers follow the Go client (negative keeps nothing, 0 no limit); a string holding an integer is read
+    // as that number; anything else sets no limit.
+    test.each([
+        [-1, 0], [-5, 0], [0, Infinity], [100, 100],
+        ['100', 100], [' 100 ', 100], ['-1', 0], ['0', Infinity],
+        [undefined, Infinity], [null, Infinity], [NaN, Infinity], [Infinity, Infinity], [1.5, Infinity],
+        ['', Infinity], ['abc', Infinity], [true, Infinity],
+    ])('setCacheSize(%p) limits the user-agent cache to %p entries', async (size, max) => {
+        const client = await create()
+        client.setCacheSize(size)
+        expect(client.uaCache.max).toBe(max)
+        expect(client.devIdCache.max).toBe(20000)
+    })
+
     test('device makes and OS versions are fetched once', async () => {
         const client = await create()
         expect(await client.getAllDeviceMakes()).toEqual(['Samsung', 'Apple'])

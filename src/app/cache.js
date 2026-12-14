@@ -23,14 +23,15 @@
  * recently used entry, tail the least recently used one. A hit only relinks its node, the Map
  * is not written. Moving an entry with Map delete+set on every hit gets slower the more often
  * the same keys are hit.
- * @param max {int} maximum number of entries
+ * @param max {number} maximum number of entries; 0 keeps nothing. Infinity, or anything that is not a number
+ * of 0 or more, sets no limit.
  * @constructor
  */
 function LRUCache(max) {
     if (!(this instanceof LRUCache)) {
         return new LRUCache(max)
     }
-    this.max = max > 0 ? max : Infinity
+    this.max = typeof max === 'number' && max >= 0 ? max : Infinity
     this.map = new Map()
     this.head = null
     this.tail = null

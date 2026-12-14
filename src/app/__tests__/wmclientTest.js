@@ -594,6 +594,34 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
             expect(client.getActualCacheSizes()).toEqual([0, 0])
         })
 
+        // Same as the Go client: a negative size keeps nothing in the user-agent cache (every user-agent lookup
+        // asks the server and counts as a miss), 0 sets no limit. The device ID cache has a fixed size either way.
+        test.each([-1, -5])('setCacheSize(%p) keeps nothing in the user-agent cache', async (size) => {
+            const client = await createLiveClient()
+            client.setCacheSize(size)
+            await client.lookupUserAgent(IPHONE_UA)
+            await client.lookupUserAgent(IPHONE_UA)
+            await client.lookupDeviceID('apple_iphone_ver17')
+            await client.lookupDeviceID('apple_iphone_ver17')
+            expect(client.getActualCacheSizes()).toEqual([1, 0])
+            const stats = client.getCacheStats()
+            expect(stats.userAgentCacheHits).toBe(0)
+            expect(stats.userAgentCacheMisses).toBe(2)
+            expect(stats.deviceIdCacheHits).toBe(1)
+            expect(stats.deviceIdCacheMisses).toBe(1)
+        })
+
+        test('setCacheSize(0) sets no limit on the user-agent cache', async () => {
+            const client = await createLiveClient()
+            client.setCacheSize(0)
+            const OTHER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            await client.lookupUserAgent(IPHONE_UA)
+            await client.lookupUserAgent(OTHER_UA)
+            await client.lookupUserAgent(IPHONE_UA)
+            expect(client.getActualCacheSizes()).toEqual([0, 2])
+            expect(client.getCacheStats().userAgentCacheHits).toBe(1)
+        })
+
         test('lookupHeaders accepts a plain map with mixed-case names', async () => {
             const client = await createLiveClient()
             expect(typeof client.lookupHeaders).toBe('function')

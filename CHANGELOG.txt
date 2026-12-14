@@ -4,6 +4,8 @@ Possible breaking changes:
 - The make/model and OS lists kept by the client (deviceMakesMap and deviceOsVerMap, returned by
   getDeviceMakesMap() and getDeviceOsVerMap()) are Map objects instead of plain objects. They are not part of the
   documented API: code that reads them must use get(), keys() and size
+- setCacheSize() with a negative size keeps nothing in the user-agent cache, as in the Go client (it set no limit);
+  0 still sets no limit. A string holding an integer is read as that number; any other value sets no limit
 
 Other changes:
 - The LRU cache keeps the use order in a linked list instead of moving entries in the Map on every hit.
@@ -38,6 +40,8 @@ Other changes:
   that only start with "http" ("httpx") were accepted and failed at the first request (create() rejects them with
   "Unknown protocol" now); leading and trailing slashes of baseURI doubled the slashes in the URLs (they are
   ignored now, as in the Go client)
+- The TypeScript types mark uaCache, devIdCache, reqStaticCaps, reqVCaps, ltime and clearCachesIfNeeded() as
+  @internal: they are client bookkeeping, not API, and may be hidden in a future release
 - getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
   per call instead of 17 ms
 - Documented that lookup results can be shared with the cache and must not be modified

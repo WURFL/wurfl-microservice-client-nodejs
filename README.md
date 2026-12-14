@@ -250,6 +250,11 @@ const device = await client.lookupHeaders({ 'User-Agent': userAgent, 'Sec-CH-UA-
 
 ## Cache statistics
 
+`setCacheSize(n)` creates the caches: the user-agent cache holds up to `n` entries, the device ID cache up to
+20000. As in the Go client, a negative `n` keeps nothing in the user-agent cache (every user-agent lookup asks the
+server) and 0 sets no limit. A string holding an integer (`'1000'`) is read as that number; any other value
+(`undefined`, `null`, `NaN`, a fraction...) sets no limit.
+
 After `setCacheSize()`, `getCacheStats()` tells how many lookups the caches served (hits) and how many
 had to ask the server (misses), and `getActualCacheSizes()` returns the number of cached entries as
 `[deviceIdCacheSize, userAgentCacheSize]`. `resetCacheStats()` sets the counters to zero without removing
