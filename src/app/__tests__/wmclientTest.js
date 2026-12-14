@@ -628,6 +628,71 @@ describeLive('Client arguments, cache statistics, header lookups and caching', (
 
     // The make and OS names come from the caller: names of the properties every JavaScript object has
     // must be unknown names like any other, not data of the client
+    // Same rules as the Go client: a single-list setter given no valid name keeps the current selection (it does
+    // not empty the list, which would make the server return all capabilities) and keeps the caches;
+    // setRequestedCapabilities replaces both lists, so with no valid name the server returns all capabilities.
+    describe('requested capabilities with invalid names', () => {
+        const capNames = (device) => Object.keys(device.capabilities).sort()
+
+        test('setRequestedStaticCapabilities with no valid name keeps the current selection', async () => {
+            const c = await createLiveClient()
+            c.setRequestedStaticCapabilities(['model_name'])
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(['model_name', 'wurfl_id'])
+
+            c.setRequestedStaticCapabilities(['bogus_cap', 'is_smartphone']) // is_smartphone is virtual
+
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(['model_name', 'wurfl_id'])
+        })
+
+        test('setRequestedVirtualCapabilities with no valid name keeps the current selection', async () => {
+            const c = await createLiveClient()
+            c.setRequestedVirtualCapabilities(['is_smartphone'])
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(['is_smartphone', 'wurfl_id'])
+
+            c.setRequestedVirtualCapabilities(['bogus_vcap', 'model_name']) // model_name is static
+
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(['is_smartphone', 'wurfl_id'])
+        })
+
+        // Unlike the Go client, where only nil resets: an empty list has always cleared the selection here
+        test('an empty list still empties the selection', async () => {
+            const c = await createLiveClient()
+            const all = capNames(await c.lookupUserAgent(IPHONE_UA))
+            c.setRequestedStaticCapabilities(['model_name'])
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(['model_name', 'wurfl_id'])
+
+            c.setRequestedStaticCapabilities([])
+
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(all)
+        })
+
+        test('a single-list setter with no valid name keeps the caches', async () => {
+            const c = await createLiveClient()
+            c.setRequestedStaticCapabilities(['model_name'])
+            c.setCacheSize(10)
+            await c.lookupUserAgent(IPHONE_UA)
+            await c.lookupDeviceID('apple_iphone_ver17')
+
+            c.setRequestedStaticCapabilities(['bogus_cap'])
+            c.setRequestedVirtualCapabilities(['bogus_vcap'])
+
+            expect(c.getActualCacheSizes()).toEqual([1, 1])
+        })
+
+        test('setRequestedCapabilities with no valid name selects all capabilities', async () => {
+            const c = await createLiveClient()
+            c.setRequestedCapabilities(['model_name', 'is_smartphone'])
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(['is_smartphone', 'model_name', 'wurfl_id'])
+
+            c.setRequestedCapabilities(['bogus_cap'])
+
+            // the same capabilities as a client with no selection
+            const all = await (await createLiveClient()).lookupUserAgent(IPHONE_UA)
+            expect(capNames(all).length).toBeGreaterThan(3)
+            expect(capNames(await c.lookupUserAgent(IPHONE_UA))).toEqual(capNames(all))
+        })
+    })
+
     // index.d.ts accepts string[] values. A header with several values is detected from its first value,
     // as the Go client does (http.Header.Get), and shares the cache entry of that single value.
     describe('header values that are arrays', () => {

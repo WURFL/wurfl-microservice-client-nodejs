@@ -85,7 +85,9 @@ export interface WmClient {
 
     /** @deprecated Use setRequestedStaticCapabilities and setRequestedVirtualCapabilities. */
     setRequestedCapabilities(caps: string[] | null | undefined): void;
+    /** If the list has names but none is a valid static capability, the current selection is kept. */
     setRequestedStaticCapabilities(caps: string[] | null | undefined): void;
+    /** If the list has names but none is a valid virtual capability, the current selection is kept. */
     setRequestedVirtualCapabilities(caps: string[] | null | undefined): void;
     hasStaticCapability(capName: string): boolean;
     hasVirtualCapability(capName: string): boolean;

@@ -23,6 +23,10 @@ Other changes:
 - Fixed: in lookupHeaders() and lookupRequest(), a header value given as an array made the server reject the
   request ("Error unmarshalling json request body"): the first value is used now, as in the Go client. A number
   value was left out of the request: it is sent as text now
+- Fixed: setRequestedStaticCapabilities() and setRequestedVirtualCapabilities() given only invalid names emptied
+  the selection, so the server could return all capabilities, and cleared the caches: the current selection and
+  the caches are kept now, as in the Go client. An empty list still empties the selection
+- Documented how the setRequested*Capabilities() methods handle invalid names and empty lists
 - getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
   per call instead of 17 ms
 - Documented that lookup results can be shared with the cache and must not be modified

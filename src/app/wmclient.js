@@ -166,7 +166,9 @@ const checkData = (jsonInfoData) => {
 }
 
 /**
- * setRequestedCapabilities - set the given capability names to that the client requires to the WM server
+ * setRequestedCapabilities - set the given capability names to the set they belong (static or virtual).
+ * It replaces both the static and the virtual selection. Invalid names are ignored: if no name is valid,
+ * or the list is null or undefined, the server returns all capabilities.
  * @param caps {array} list of capabilities that you want to select from the ones exposed by the server
  * @return {void} Nothing
  *
@@ -201,7 +203,9 @@ WmClient.prototype.setRequestedCapabilities = function (caps) {
 /**
  * setRequestedStaticCapabilities - set the given static capability names to that the client requires to the WM server
  * @param stCaps {array} list of static capabilities that you want to select from the ones exposed by the server.
- * Non static or non existing capabilities will be ignored.
+ * Non static or non existing capabilities will be ignored. If the list contains names but none is a valid
+ * static capability name, the current selection is kept. An empty list empties the static selection; a null or
+ * undefined list resets it. When both selections are empty, the server returns all capabilities.
  * @return {void} Nothing
  */
 
@@ -221,6 +225,10 @@ WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
             capNames.push(name)
         }
     }
+    if (capNames.length === 0 && stCaps.length > 0) {
+        // only invalid names: emptying the list could make the server return all capabilities
+        return
+    }
     this.reqStaticCaps = capNames
     // cached results hold the previous capability list
     this.clearCaches()
@@ -229,7 +237,9 @@ WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
 /**
  * setRequestedVirtualCapabilities - set the given virtual capability names to that the client requires to the WM server
  * @param vCaps {array} list of virtual capabilities that you want to select from the ones exposed by the server.
- * Non virtual or non existing capabilities will be ignored.
+ * Non virtual or non existing capabilities will be ignored. If the list contains names but none is a valid
+ * virtual capability name, the current selection is kept. An empty list empties the virtual selection; a null or
+ * undefined list resets it. When both selections are empty, the server returns all capabilities.
  * @return {void} Nothing
  */
 WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
@@ -247,6 +257,10 @@ WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
         if (this.hasVirtualCapability(name)) {
             vcapNames.push(name)
         }
+    }
+    if (vcapNames.length === 0 && vCaps.length > 0) {
+        // only invalid names: emptying the list could make the server return all capabilities
+        return
     }
     this.reqVCaps = vcapNames
     // cached results hold the previous capability list
