@@ -75,19 +75,6 @@ function JSONDeviceData(wmAPIVersion, capabilities, error, mtime, ltime) {
 }
 
 /**
- * JSONMakeModel models simple device "identity" data in JSON format
- * @param brandName {string} device brand name (eg: samsung)
- * @param modelName {string} device model name (eg: SM-951)
- * @param marketingName {string} device marketing name, if any (eg: Samsung Galaxy S21)
- * @constructor
- */
-function JSONMakeModel(brandName, modelName, marketingName) {
-    this.brandName = brandName;
-    this.modelName  = modelName;
-    this.marketingName = marketingName;
-}
-
-/**
  * JSONModelMktName holds model_name and marketing_name data in JSON format
  * @param modelName {string} device model name (eg: SM-951)
  * @param marketingName {string} device marketing name (eg: Samsung Galaxy S21), empty if the device has none

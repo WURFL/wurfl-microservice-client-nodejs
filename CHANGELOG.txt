@@ -1,3 +1,52 @@
+3.5.0 - Dec 2026
+------------------------------------
+Possible breaking changes:
+- The make/model and OS lists kept by the client (deviceMakesMap and deviceOsVerMap, returned by
+  getDeviceMakesMap() and getDeviceOsVerMap()) are Map objects instead of plain objects. They are not part of the
+  documented API: code that reads them must use get(), keys() and size
+- setCacheSize() with a negative size keeps nothing in the user-agent cache, as in the Go client (it set no limit);
+  0 still sets no limit. A string holding an integer is read as that number; any other value sets no limit
+
+Other changes:
+- The LRU cache keeps the use order in a linked list instead of moving entries in the Map on every hit.
+  Cache hits no longer get slower when a few user agents make up a large share of the traffic (about 0.25 us per
+  get() instead of 12-28 us with 28-50% of hits on the same key)
+- Added cache benchmarks (src/app/benchmarks)
+- Fixed: user-agent cache keys built from different header values could be equal (for example "ab"+"c" and
+  "a"+"bc"), so a lookup could return the device cached for another set of headers
+- Fixed: a lookup in progress while the requested capabilities changed, or while the caches were cleared, cached
+  its result for the old state, so later lookups of the same device returned the old capabilities
+- Fixed: a response with an ltime older than the client one (made by the server before its last reload) cleared
+  the caches and moved the client back to the old ltime; only a later ltime clears the caches now (see README,
+  "Server data reload")
+- Fixed: getAllDevicesForMake() and getAllVersionsForOS() treated the names of the properties of every JavaScript
+  object (constructor, toString, __proto__...) as existing makes and OSes: they returned wrong data or threw a
+  TypeError instead of the "does not exist" error
+- Fixed: in lookupHeaders() and lookupRequest(), a header value given as an array made the server reject the
+  request ("Error unmarshalling json request body"): the first value is used now, as in the Go client. A number
+  value was left out of the request: it is sent as text now
+- Fixed: setRequestedStaticCapabilities() and setRequestedVirtualCapabilities() given only invalid names emptied
+  the selection, so the server could return all capabilities, and cleared the caches: the current selection and
+  the caches are kept now, as in the Go client. An empty list still empties the selection
+- Documented how the setRequested*Capabilities() methods handle invalid names and empty lists
+- Fixed: an HTTP 200 answer that is not JSON (e.g. a proxy page, or a web server on the wrong port or base URI)
+  made create() and getInfo() throw a TypeError, lookups return and cache an empty device, and the make and OS
+  methods return empty lists: they all reject now with "<request>: the answer is not JSON (Content-Type ...): ..."
+- Fixed: concurrent calls of the make/model and OS methods on a client without the list downloaded it once per
+  call: they share one download now, and a failed download is not kept. A list downloaded while the caches were
+  cleared (server reload, capability change) is not kept by the client
+- Fixed create() arguments: an undefined or null scheme threw a TypeError (it means http now, like an empty one);
+  schemes in upper case ("HTTP") or copied from a URL ("http://") were rejected (they are accepted now); schemes
+  that only start with "http" ("httpx") were accepted and failed at the first request (create() rejects them with
+  "Unknown protocol" now); leading and trailing slashes of baseURI doubled the slashes in the URLs (they are
+  ignored now, as in the Go client)
+- The TypeScript types mark uaCache, devIdCache, reqStaticCaps, reqVCaps, ltime and clearCachesIfNeeded() as
+  @internal: they are client bookkeeping, not API, and may be hidden in a future release
+- Removed the unused JSONMakeModel constructor from model.js (it was never exported)
+- getAllDevicesForMake() copies only the devices of the requested make instead of the whole list: about 0.1 ms
+  per call instead of 17 ms
+- Documented that lookup results can be shared with the cache and must not be modified
+
 3.4.0 - Dec 2026
 ------------------------------------
 Possible breaking changes:
@@ -56,9 +105,6 @@ Other changes:
 - Axios dependency upgraded to 0.29.0 to address Axios Cross-Site Request Forgery Vulnerability
 
 3.1.0 - Oct 29th, 2024
-------------------------------------
-- Deprecated method setRequestedCapabilities()
-
 ------------------------------------
 - Deprecated method setRequestedCapabilities()
 

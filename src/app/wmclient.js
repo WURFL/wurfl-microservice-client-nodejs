@@ -19,7 +19,7 @@ const LRU = require('./cache');
 const http = require('./http');
 const CACHE_TYPE_HEADERS = 'ua-cache'
 const CACHE_TYPE_DEVICE_ID = 'dId-cache'
-const API_VERSION = '3.4.0'
+const API_VERSION = '3.5.0'
 // Sent in the User-Agent header of every request, so that the server can tell which client it is talking to
 const CLIENT_USER_AGENT = 'nodejs-wmclient-api-' + API_VERSION
 const DEFAULT_HTTP_TIMEOUT = 10000 // milliseconds
@@ -37,9 +37,10 @@ function WmClient(scheme, host, port, baseURI) {
     this.scheme = scheme
     this.host = host
     this.port = port
-    // baseURI is optional: an undefined or null value means no extra path
-    this.baseURI = isUndefinedOrNull(baseURI) ? '' : baseURI
-    this.importantHeaders
+    // baseURI is optional: an undefined or null value means no extra path. Leading and trailing slashes are
+    // removed, as in the Go client: createPath adds them, so "/wm/" and "wm" give the same URL
+    this.baseURI = isUndefinedOrNull(baseURI) ? '' : String(baseURI).replace(/^\/+|\/+$/g, '')
+    this.importantHeaders = []
     this.virtualCaps = []
     this.staticCaps = []
     this.reqVCaps = []
@@ -47,8 +48,14 @@ function WmClient(scheme, host, port, baseURI) {
     this.uaCache = undefined
     this.devIdCache = undefined
     this.httpTimeout = DEFAULT_HTTP_TIMEOUT;
-    this.deviceMakesMap = {}
-    this.deviceOsVerMap = {}
+    this.deviceMakesMap = new Map()
+    this.deviceOsVerMap = new Map()
+    // Promises of the list downloads in progress, shared by concurrent calls (see sharedListDownload)
+    this.deviceMakesDownload = undefined
+    this.deviceOsVerDownload = undefined
+    // Incremented by each clearCaches(). A lookup result is cached only if no clear happened since its request
+    // started, so a result of the old state (old capabilities, old server data) cannot enter the caches after a clear.
+    this.cacheGeneration = 0
     // Cache statistics (see getCacheStats)
     this.userAgentCacheHits = 0
     this.userAgentCacheMisses = 0
@@ -59,6 +66,7 @@ function WmClient(scheme, host, port, baseURI) {
 
 /**
  * lookupUserAgent - Searches WURFL device data using the given user-agent for detection
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param {string} userAgent the user-agent string
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
@@ -72,6 +80,7 @@ WmClient.prototype.lookupUserAgent = async function (userAgent) {
 
 /**
  * lookupDeviceID - Searches WURFL device data using its wurfl_id value
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param wurflId {string} the unique id of a WURFL device
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
@@ -116,10 +125,11 @@ WmClient.prototype.getInfo = async function () {
 
 /**
  * Creates a WMClient
- * @param scheme {string} protocol scheme (http or https)
+ * @param scheme {string} protocol scheme: http or https, in any case, optionally followed by ":" or "://"
+ * (optional: without it http is used)
  * @param host {string} IP of the WURFL Microservice server
  * @param port {string} port number of the WURFL Microservice server (optional: without it the scheme default is used)
- * @param baseURI {string} additional part of the path (optional)
+ * @param baseURI {string} additional part of the path (optional; leading and trailing slashes are ignored)
  * @return {WmClient} the client object to use for accessing WM server
  */
 async function create(scheme, host, port, baseURI) {
@@ -127,22 +137,7 @@ async function create(scheme, host, port, baseURI) {
     if (isUndefinedOrNull(host) || host === '') {
         throw new Error('Invalid URL: the host is empty')
     }
-    let sc = scheme
-    if (scheme.length > 0) {
-        sc = scheme
-        if (!sc.startsWith('http') && !sc.startsWith('https')){
-            throw new Error(`Unknown protocol ${sc}`)
-        }
-
-
-        if (!sc.endsWith(":")) {
-            sc += ":"
-        }
-    } else {
-        sc = 'http:'
-    }
-
-    const client = new WmClient(sc, host, port, baseURI);
+    const client = new WmClient(normalizeScheme(scheme), host, port, baseURI);
     let info = await client.getInfo()
     client.importantHeaders = info.importantHeaders
     client.staticCaps = info.staticCaps
@@ -150,6 +145,19 @@ async function create(scheme, host, port, baseURI) {
     client.staticCaps.sort()
     client.virtualCaps.sort()
     return client
+}
+
+// internal use only: returns the scheme as the URL needs it, "http:" or "https:". Schemes are case-insensitive,
+// and the ":" or "://" that follows the name in a URL is accepted. An undefined, null or empty scheme gives http.
+function normalizeScheme(scheme) {
+    if (isUndefinedOrNull(scheme) || scheme === '') {
+        return 'http:'
+    }
+    const name = String(scheme).toLowerCase().replace(/:(\/\/)?$/, '')
+    if (name !== 'http' && name !== 'https') {
+        throw new Error(`Unknown protocol ${scheme}`)
+    }
+    return name + ':'
 }
 
 const checkData = (jsonInfoData) => {
@@ -161,7 +169,9 @@ const checkData = (jsonInfoData) => {
 }
 
 /**
- * setRequestedCapabilities - set the given capability names to that the client requires to the WM server
+ * setRequestedCapabilities - set the given capability names to the set they belong (static or virtual).
+ * It replaces both the static and the virtual selection. Invalid names are ignored: if no name is valid,
+ * or the list is null or undefined, the server returns all capabilities.
  * @param caps {array} list of capabilities that you want to select from the ones exposed by the server
  * @return {void} Nothing
  *
@@ -169,7 +179,7 @@ const checkData = (jsonInfoData) => {
  */
 WmClient.prototype.setRequestedCapabilities = function (caps) {
 
-    if (isUndefinedOrNull(caps) || caps === null) {
+    if (isUndefinedOrNull(caps)) {
         this.reqStaticCaps = null
         this.reqVCaps = null
         this.clearCaches()
@@ -196,13 +206,15 @@ WmClient.prototype.setRequestedCapabilities = function (caps) {
 /**
  * setRequestedStaticCapabilities - set the given static capability names to that the client requires to the WM server
  * @param stCaps {array} list of static capabilities that you want to select from the ones exposed by the server.
- * Non static or non existing capabilities will be ignored.
+ * Non static or non existing capabilities will be ignored. If the list contains names but none is a valid
+ * static capability name, the current selection is kept. An empty list empties the static selection; a null or
+ * undefined list resets it. When both selections are empty, the server returns all capabilities.
  * @return {void} Nothing
  */
 
 WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
 
-    if (isUndefinedOrNull(stCaps) || stCaps === null) {
+    if (isUndefinedOrNull(stCaps)) {
         this.reqStaticCaps = null
         this.clearCaches()
         return
@@ -216,6 +228,10 @@ WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
             capNames.push(name)
         }
     }
+    if (capNames.length === 0 && stCaps.length > 0) {
+        // only invalid names: emptying the list could make the server return all capabilities
+        return
+    }
     this.reqStaticCaps = capNames
     // cached results hold the previous capability list
     this.clearCaches()
@@ -224,12 +240,14 @@ WmClient.prototype.setRequestedStaticCapabilities = function (stCaps) {
 /**
  * setRequestedVirtualCapabilities - set the given virtual capability names to that the client requires to the WM server
  * @param vCaps {array} list of virtual capabilities that you want to select from the ones exposed by the server.
- * Non virtual or non existing capabilities will be ignored.
+ * Non virtual or non existing capabilities will be ignored. If the list contains names but none is a valid
+ * virtual capability name, the current selection is kept. An empty list empties the virtual selection; a null or
+ * undefined list resets it. When both selections are empty, the server returns all capabilities.
  * @return {void} Nothing
  */
 WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
 
-    if (isUndefinedOrNull(vCaps) || vCaps === null) {
+    if (isUndefinedOrNull(vCaps)) {
         this.reqVCaps = null
         this.clearCaches()
         return;
@@ -243,6 +261,10 @@ WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
             vcapNames.push(name)
         }
     }
+    if (vcapNames.length === 0 && vCaps.length > 0) {
+        // only invalid names: emptying the list could make the server return all capabilities
+        return
+    }
     this.reqVCaps = vcapNames
     // cached results hold the previous capability list
     this.clearCaches()
@@ -250,6 +272,7 @@ WmClient.prototype.setRequestedVirtualCapabilities = function (vCaps) {
 
 /**
  * lookupRequest - detects a device and returns its data in JSON format
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param nodeReq {http.IncomingMessage|Request|Object} an HTTP request: a Node.js request (headers object with
  * lowercase names) or a Fetch API Request (Bun, Deno, edge runtimes), whose headers is a Headers object.
  * A plain object of headers is accepted too, see lookupHeaders.
@@ -261,8 +284,10 @@ WmClient.prototype.lookupRequest = async function (nodeReq) {
 
 /**
  * lookupHeaders - detects a device from a map of HTTP headers and returns its data in JSON format
+ * The returned data can be shared with the client cache and other callers: do not modify it.
  * @param headers {Object|Headers} header names and values. Names are matched case-insensitively, and only the
- * ones the server uses for detection (see importantHeaders) are sent.
+ * ones the server uses for detection (see importantHeaders) are sent. A header with several values (an array) is
+ * detected from its first value, and a number is sent as text.
  * @return {JSONDeviceData} a structure with the device information and capabilities
  */
 WmClient.prototype.lookupHeaders = async function (headers) {
@@ -270,9 +295,9 @@ WmClient.prototype.lookupHeaders = async function (headers) {
     // copy the headers the server needs
     let lookupHeaders = {};
     for (let i = 0; i < this.importantHeaders.length; i++) {
-        let name = this.importantHeaders[i]
-        let h = getHeader(name)
-        if (!isUndefinedOrNull(h) && h.length > 0) {
+        const name = this.importantHeaders[i]
+        const h = headerValue(getHeader(name))
+        if (h !== '') {
             lookupHeaders[name] = h
         }
     }
@@ -314,12 +339,10 @@ WmClient.prototype.getCapabilityCount = function (device) {
  * getAllDeviceMakes returns identity data for all devices in WM server
  * @return {Array} the list of the device makers
  */
-
 WmClient.prototype.getAllDeviceMakes = async function () {
-    let deviceMakes = await this.getDeviceMakesMap()
-    return Object.keys(deviceMakes)
+    const deviceMakesMap = await this.getDeviceMakesMap()
+    return Array.from(deviceMakesMap.keys())
 }
-
 
 /**
  * getAllDevicesForMake Returns an array of an aggregate containing model_names + marketing_names for the given Make.
@@ -327,41 +350,37 @@ WmClient.prototype.getAllDeviceMakes = async function () {
  * @return {Array} An aggregate containing model_names + marketing_names for the given Make
  */
 WmClient.prototype.getAllDevicesForMake = async function (make) {
-    let client = this
-    let deviceMakesMap = await client.getDeviceMakesMap()
-    let ob = deviceMakesMap[make]
-    if (isUndefinedOrNull(ob)) {
+    const deviceMakesMap = await this.getDeviceMakesMap()
+    const devices = deviceMakesMap.get(make)
+    if (devices === undefined) {
         throw new Error('WM server error : ' + make + ' does not exist')
     }
-    return ob
+    // A copy, so that changes made by the caller do not reach the stored list
+    return devices.map((d) => new model.JSONModelMktName(d.modelName, d.marketingName))
 }
-// For internal use only
-WmClient.prototype.getDeviceMakesMap = async function () {
-    let client = this;
 
-    // Check if we have a value for deviceMakesMap
-    if (!isUndefinedOrNull(client.deviceMakesMap) && Object.keys(client.deviceMakesMap).length > 0) {
-        // This returns a deep copy of make model, so that any changes to it are not reflected into our cached value
-        return JSON.parse(JSON.stringify(client.deviceMakesMap))
-    }
+// For internal use only: returns the stored Map of brand_name -> [JSONModelMktName], downloading it on first use
+// and again after a clear. The returned Map and its arrays must not be modified.
+WmClient.prototype.getDeviceMakesMap = function () {
+    return this.sharedListDownload('deviceMakesMap', 'deviceMakesDownload', () => this.downloadDeviceMakesMap())
+}
 
-    let fullUrl = client.createFullUrl('/v2/alldevices/json')
-    let allDevices = await http.get(fullUrl, client.httpTimeout, CLIENT_USER_AGENT)
-
-    let deviceMakesMap = {}
+// For internal use only: downloads the make/model list and builds its Map
+WmClient.prototype.downloadDeviceMakesMap = async function () {
+    const allDevices = await http.get(this.createFullUrl('/v2/alldevices/json'), this.httpTimeout, CLIENT_USER_AGENT)
+    const deviceMakesMap = new Map()
     for (let i = 0; i < allDevices.length; i++) {
-        let bn = allDevices[i].brand_name
-        if (isUndefinedOrNull(bn) || bn === null || bn === "") {
-            continue;
+        const bn = allDevices[i].brand_name
+        if (isUndefinedOrNull(bn) || bn === '') {
+            continue
         }
-
-        let modelMktName = new model.JSONModelMktName(allDevices[i].model_name, allDevices[i].marketing_name)
-        if (isUndefinedOrNull(deviceMakesMap[allDevices[i].brand_name])) {
-            deviceMakesMap[allDevices[i].brand_name] = [];
+        let devices = deviceMakesMap.get(bn)
+        if (devices === undefined) {
+            devices = []
+            deviceMakesMap.set(bn, devices)
         }
-        deviceMakesMap[allDevices[i].brand_name].push(modelMktName)
+        devices.push(new model.JSONModelMktName(allDevices[i].model_name, allDevices[i].marketing_name))
     }
-    client.deviceMakesMap = JSON.parse(JSON.stringify(deviceMakesMap))
     return deviceMakesMap
 }
 
@@ -370,8 +389,8 @@ WmClient.prototype.getDeviceMakesMap = async function () {
  * @return {Array} list of device OSes
  */
 WmClient.prototype.getAllOSes = async function () {
-    let devOsVerMap = await this.getDeviceOsVerMap()
-    return Object.keys(devOsVerMap)
+    const devOsVerMap = await this.getDeviceOsVerMap()
+    return Array.from(devOsVerMap.keys())
 }
 
 /**
@@ -379,45 +398,67 @@ WmClient.prototype.getAllOSes = async function () {
  * @param {string} device_os device OS name for which you want to get the list of versions
  */
 WmClient.prototype.getAllVersionsForOS = async function (device_os) {
-    let devOsVerMap = await this.getDeviceOsVerMap()
-
-    let ob = devOsVerMap[device_os]
-    if (isUndefinedOrNull(ob)) {
+    const devOsVerMap = await this.getDeviceOsVerMap()
+    const versions = devOsVerMap.get(device_os)
+    if (versions === undefined) {
         throw new Error('WM server error : ' + device_os + ' does not exist')
     }
-    // Filter function strips all empty elements
-    ob = ob.filter(function (element) {
-        return element !== ''
-    })
-    return ob
+    // filter() strips all empty elements, and returns a new array
+    return versions.filter((element) => element !== '')
 }
 
-// for internal use only
-WmClient.prototype.getDeviceOsVerMap = async function () {
+// For internal use only: returns the stored Map of device_os -> [device_os_version], downloading it on first use
+// and again after a clear. The returned Map and its arrays must not be modified.
+WmClient.prototype.getDeviceOsVerMap = function () {
+    return this.sharedListDownload('deviceOsVerMap', 'deviceOsVerDownload', () => this.downloadDeviceOsVerMap())
+}
 
-    let client = this
-    // Check if we have a value for deviceMakesMap
-    if (!isUndefinedOrNull(client.deviceOsVerMap) && Object.keys(client.deviceOsVerMap).length > 0) {
-        // This returns a deep copy of make model, so that any changes to it are not reflected into our cached value
-        return JSON.parse(JSON.stringify(client.deviceOsVerMap))
-    }
-
-    let fullUrl = client.createFullUrl('/v2/alldeviceosversions/json')
-    const allDevices = await http.get(fullUrl, client.httpTimeout, CLIENT_USER_AGENT)
-    let deviceOsVerMap = {};
+// For internal use only: downloads the OS/version list and builds its Map
+WmClient.prototype.downloadDeviceOsVerMap = async function () {
+    const allDevices = await http.get(this.createFullUrl('/v2/alldeviceosversions/json'), this.httpTimeout, CLIENT_USER_AGENT)
+    const deviceOsVerMap = new Map()
     for (let i = 0; i < allDevices.length; i++) {
-        let os = allDevices[i].device_os
-        if (isUndefinedOrNull(os) || os === null || os === "") {
+        const os = allDevices[i].device_os
+        if (isUndefinedOrNull(os) || os === '') {
             continue
         }
-        if (isUndefinedOrNull(deviceOsVerMap[os])) {
-            deviceOsVerMap[os] = []
+        let versions = deviceOsVerMap.get(os)
+        if (versions === undefined) {
+            versions = []
+            deviceOsVerMap.set(os, versions)
         }
-        deviceOsVerMap[os].push(allDevices[i].device_os_version)
+        versions.push(allDevices[i].device_os_version)
     }
-
-    client.deviceOsVerMap = JSON.parse(JSON.stringify(deviceOsVerMap))
     return deviceOsVerMap
+}
+
+// For internal use only: returns the list stored in this[mapField], downloading it if the client has none.
+// Calls made while a download is in progress share it (this[downloadField] holds its promise), so the list is
+// downloaded once. A failed download is not kept: the next call downloads again. The list is stored only if the
+// caches were not cleared while it was downloaded (see cacheGeneration): it can belong to the old server data.
+WmClient.prototype.sharedListDownload = function (mapField, downloadField, download) {
+    if (this[mapField].size > 0) {
+        return Promise.resolve(this[mapField])
+    }
+    if (this[downloadField] !== undefined) {
+        return this[downloadField]
+    }
+    const generation = this.cacheGeneration
+    const pending = download()
+        .then((map) => {
+            if (generation === this.cacheGeneration) {
+                this[mapField] = map
+            }
+            return map
+        })
+        .finally(() => {
+            // clearCaches() may have dropped it already, and a new download may have started
+            if (this[downloadField] === pending) {
+                this[downloadField] = undefined
+            }
+        })
+    this[downloadField] = pending
+    return pending
 }
 
 // for internal use only
@@ -435,6 +476,7 @@ WmClient.prototype.genericRequest = async function (method, path, reqData, parse
             return cachedDevice
         }
     }
+    const generation = this.cacheGeneration
     let result
     if (method === 'GET') {
         result = parseCb(await http.get(this.createFullUrl(path), this.httpTimeout, CLIENT_USER_AGENT))
@@ -446,7 +488,7 @@ WmClient.prototype.genericRequest = async function (method, path, reqData, parse
     if (!isUndefinedOrNull(result) && !isUndefinedOrNull(result.error) && result.error.length > 0) {
         throw new Error(result.error)
     }
-    this.addToCache(cacheType, cacheKey, result)
+    this.addToCache(cacheType, cacheKey, result, generation)
     if (!isUndefinedOrNull(cache)) {
         this.countCacheAccess(cacheType, false)
     }
@@ -473,8 +515,12 @@ WmClient.prototype.clearCaches = function () {
         this.devIdCache.reset()
     }
 
-    this.deviceMakesMap = {}
-    this.deviceOsVerMap = {}
+    this.deviceMakesMap = new Map()
+    this.deviceOsVerMap = new Map()
+    // Calls made from now on must not join a download of the old data
+    this.deviceMakesDownload = undefined
+    this.deviceOsVerDownload = undefined
+    this.cacheGeneration++
     this.resetCacheStats()
 };
 
@@ -543,12 +589,24 @@ WmClient.prototype.getActualCacheSizes = function () {
 }
 
 /**
- * setCacheSize : set UA cache size
- * @param uaMaxEntries {int} max size of the cache
+ * setCacheSize - creates new, empty caches: the user-agent cache with the given size, the device ID cache with a
+ * fixed size of 20000 entries. As in the Go client, a negative size keeps nothing in the user-agent cache (every
+ * user-agent lookup asks the server and counts as a miss), and 0 sets no limit. A string holding an integer
+ * ("1000") is read as that number; any other value (undefined, null, NaN, a fraction...) sets no limit.
+ * @param uaMaxEntries {int} maximum number of entries of the user-agent cache
  */
 WmClient.prototype.setCacheSize = function (uaMaxEntries) {
-    this.uaCache = LRU(uaMaxEntries)
+    this.uaCache = LRU(userAgentCacheMax(uaMaxEntries))
     this.devIdCache = LRU(20000) // Device ID uses a fixed size
+}
+
+// internal use only: the LRU maximum for the size given to setCacheSize (see there)
+function userAgentCacheMax(size) {
+    const n = typeof size === 'string' && size.trim() !== '' ? Number(size) : size
+    if (!Number.isInteger(n) || n === 0) {
+        return Infinity
+    }
+    return n < 0 ? 0 : n
 }
 
 // internal use only
@@ -594,57 +652,130 @@ function headerGetter(headers) {
     return (name) => lowerCaseHeaders[name.toLowerCase()]
 }
 
+// internal use only: the value of a header as the server needs it, a string ('' when there is none).
+// An array (a header with several values) gives its first value, as Go's http.Header.Get; a number gives its text.
+function headerValue(value) {
+    if (Array.isArray(value)) {
+        value = value[0]
+    }
+    if (typeof value === 'number') {
+        return String(value)
+    }
+    return typeof value === 'string' ? value : ''
+}
+
 // internal use only: the current time as a Unix timestamp in seconds
 function nowInSeconds() {
     return Math.floor(Date.now() / 1000)
 }
 
 /**
- *
- * @param value {object} any object
- * @return {boolean} true if the object is undefined or null, false otherwise
+ * isUndefinedOrNull - internal use only: tells whether a value is missing.
+ * The loose comparison (==, not ===) is on purpose: value == null is true for null and for undefined, and false
+ * for every other value, including 0, '', false and NaN.
+ * @param value {*} any value
+ * @return {boolean} true if the value is undefined or null, false otherwise
  */
 function isUndefinedOrNull(value) {
-    return (typeof value === "undefined" || value == null)
+    return value == null
 }
 
+/**
+ * keyFieldTag - the character that marks which important header a cache key field comes from
+ * @param index {int} position of the header in importantHeaders
+ * @return {string} one character, code index + 1 (at most 0xfe)
+ */
+function keyFieldTag(index) {
+    return String.fromCharCode(index >= 0xfe ? 0xfe : index + 1)
+}
+
+/**
+ * getUserAgentCacheKey - returns the cache key of the given headers. Header names must be spelled as in
+ * importantHeaders. Each non-empty value is stored as: one tag character (header index + 1), the value, one \0.
+ * The tags and separators make the key unambiguous: "ab"+"c" and "a"+"bc" give different keys.
+ * @param headers {object} map of header names and values
+ * @return {string} the cache key
+ */
 WmClient.prototype.getUserAgentCacheKey = function (headers) {
     let cacheKey = ''
-    let h_name = ''
     for (let i = 0; i < this.importantHeaders.length; i++) {
-        h_name = this.importantHeaders[i]
-        let h_val = headers[h_name]
-        if (!isUndefinedOrNull(h_val)) {
-            cacheKey += h_val
+        const h_val = headers[this.importantHeaders[i]]
+        if (!isUndefinedOrNull(h_val) && h_val !== '') {
+            cacheKey += keyFieldTag(i) + h_val + '\0'
         }
     }
     return cacheKey
 }
 
+const ANSIC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const ANSIC_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( ?\d\d?) (\d\d):(\d\d):(\d\d) (\d{4})$/
+
 /**
- * clearCachesIfNeeded - clears the caches if the given load time of the server data differs from the one stored
- * in the client, and stores the new one
+ * parseLtime - reads a load time in the server format, Go's time.ANSIC (e.g. "Thu Dec 10 08:57:48 2026",
+ * the day padded with a space). The value has no time zone: it is read as UTC, which is enough to compare
+ * two values of the same server.
+ * @param ltime {string} the load time
+ * @return {number} milliseconds since the epoch, or NaN if ltime is not in that format
+ */
+function parseLtime(ltime) {
+    const m = typeof ltime === 'string' ? ANSIC_RE.exec(ltime) : null
+    if (m === null) {
+        return NaN
+    }
+    const month = ANSIC_MONTHS.indexOf(m[1])
+    const [day, hours, minutes, seconds, year] = [m[2], m[3], m[4], m[5], m[6]].map(Number)
+    const t = Date.UTC(year, month, day, hours, minutes, seconds)
+    const d = new Date(t)
+    // Reject out-of-range values (Feb 30, 25:00:00...), which Date.UTC would roll over
+    if (d.getUTCDate() !== day || d.getUTCMonth() !== month || d.getUTCHours() !== hours ||
+        d.getUTCMinutes() !== minutes || d.getUTCSeconds() !== seconds) {
+        return NaN
+    }
+    return t
+}
+
+/**
+ * clearCachesIfNeeded - clears the caches if the given load time of the server data is later than the one stored
+ * in the client, and stores the new one.
+ * If both values are in the server format, only a later ltime clears: an earlier one comes from a response made
+ * before the last reload and is ignored. If one of them is not, any change clears.
  * @param ltime {string} load time of the WURFL data on the server. An undefined, null or empty value carries no
  * information (the server sends an empty one with its error answers): it is ignored, and the caches are kept.
  */
 WmClient.prototype.clearCachesIfNeeded = function (ltime) {
-    if (!isUndefinedOrNull(ltime) && ltime !== '' && ltime !== this.ltime) {
-        this.clearCaches()
-        this.ltime = ltime
+    if (isUndefinedOrNull(ltime) || ltime === '' || ltime === this.ltime) {
+        return
     }
+    const t = parseLtime(ltime)
+    const clientT = parseLtime(this.ltime)
+    if (!isNaN(t) && !isNaN(clientT) && t <= clientT) {
+        return
+    }
+    this.clearCaches()
+    this.ltime = ltime
 }
 
 /**
- * Adds an element to cache
+ * addToCache - internal use only: checks the server load time of a lookup result (see clearCachesIfNeeded),
+ * then adds the result to the cache of its type.
+ * The result is not cached if the caches were cleared while the request was in progress (server reload or
+ * capability change), because it can belong to the old state. A result whose own ltime causes the clear belongs
+ * to the new state and is cached.
  * @param cacheType {string} the cache type. If different from CACHE_TYPE_HEADERS or CACHE_TYPE_DEVICE_ID it is ignored
- * @param cacheKey {string} cache key
- * @param result {void} Nothing
+ * @param cacheKey {string} cache key; undefined when the client has no cache for this lookup
+ * @param result {JSONDeviceData} the lookup result
+ * @param generation {number} the cacheGeneration read when the request started
+ * @return {void} Nothing
  */
-WmClient.prototype.addToCache = function (cacheType, cacheKey, result) {
+WmClient.prototype.addToCache = function (cacheType, cacheKey, result, generation) {
     // Clear cache if last load time of wurfl.xml on server has changed
+    const beforeClear = this.cacheGeneration
     this.clearCachesIfNeeded(result.ltime)
+    if (this.cacheGeneration !== beforeClear) {
+        generation = this.cacheGeneration
+    }
     // The key is the one used for the cache lookup: the header values, or the requested device ID
-    if (!isUndefinedOrNull(cacheKey)) {
+    if (!isUndefinedOrNull(cacheKey) && generation === this.cacheGeneration) {
         this.safePut(cacheType, cacheKey, result)
     }
 }

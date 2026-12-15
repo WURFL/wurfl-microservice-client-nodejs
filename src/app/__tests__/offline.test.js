@@ -23,7 +23,27 @@ function resetStub() {
         info: null,
         // User-Agent header of every request received
         userAgents: [],
+        // Set by holdNext(): the next request to that endpoint is answered with the data of the moment it arrives,
+        // but the answer is sent only when the test releases it
+        hold: null,
+        // When set, every request gets HTTP 200 with this text as an HTML page instead of the JSON answer
+        htmlBody: null,
     }
+}
+
+// Holds the next request to the given endpoint (e.g. 'POST /v2/lookupuseragent/json'), see stub.hold.
+// arrived resolves when the request reaches the stub; release() sends the answer.
+function holdNext(key) {
+    let arrived
+    let release
+    const hold = {
+        key,
+        arrived: new Promise((resolve) => { arrived = resolve }),
+        released: new Promise((resolve) => { release = resolve }),
+    }
+    hold.markArrived = arrived
+    stub.hold = hold
+    return { arrived: hold.arrived, release }
 }
 
 function device(wurflId) {
@@ -98,6 +118,22 @@ beforeAll(async () => {
                 stub.bodies.push(body)
             }
             const route = routes[key]
+            if (stub.htmlBody !== null) {
+                res.writeHead(200, { 'Content-Type': 'text/html' })
+                res.end(stub.htmlBody)
+                return
+            }
+            if (stub.hold && stub.hold.key === key && route) {
+                const hold = stub.hold
+                stub.hold = null
+                const json = JSON.stringify(route(body))
+                hold.markArrived()
+                hold.released.then(() => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' })
+                    res.end(json)
+                })
+                return
+            }
             setTimeout(() => {
                 if (stub.fail || !route) {
                     res.writeHead(stub.fail ? 500 : 404, { 'Content-Type': 'application/json' })
@@ -148,6 +184,13 @@ describe('create and getInfo', () => {
         await expect(wmClient.create('', '', '', '')).rejects.toThrow('Invalid URL')
     })
 
+    // The live server has no base path: the stub shows the path the client asks for (it answers 404 to it).
+    // Leading and trailing slashes of baseURI are removed, as in the Go client.
+    test.each(['wm', '/wm', 'wm/', '/wm/', '//wm//'])('the baseURI %p asks for /wm/v2/getinfo/json', async (baseURI) => {
+        await expect(wmClient.create('http:', '127.0.0.1', port, baseURI)).rejects.toThrow('status code 404')
+        expect(Object.keys(stub.calls)).toEqual(['GET /wm/v2/getinfo/json'])
+    })
+
     test('does not leak globals', async () => {
         await create()
         expect(globalThis.checkData).toBeUndefined()
@@ -171,6 +214,20 @@ describe('lookupRequest', () => {
         expect(stub.bodies[0].lookup_headers).toEqual({ 'User-Agent': UA, 'Sec-CH-UA-Platform-Version': '"14.0.0"' })
     })
 
+    // The live server can't show which value it received: the stub records the request body.
+    // A number is not dropped: it is sent as text, as the HTTP header would carry it.
+    test('a number header value is sent as text', async () => {
+        const client = await create()
+        await client.lookupHeaders({ 'User-Agent': UA, 'Sec-CH-UA-Platform-Version': 14 })
+        expect(stub.bodies[0].lookup_headers).toEqual({ 'User-Agent': UA, 'Sec-CH-UA-Platform-Version': '14' })
+    })
+
+    test('an array header value is sent as its first value', async () => {
+        const client = await create()
+        await client.lookupHeaders({ 'User-Agent': [UA, 'other'] })
+        expect(stub.bodies[0].lookup_headers).toEqual({ 'User-Agent': UA })
+    })
+
     test('sends the requested capabilities', async () => {
         const client = await create()
         client.setRequestedStaticCapabilities(['brand_name', 'unknown_cap'])
@@ -178,6 +235,64 @@ describe('lookupRequest', () => {
         await client.lookupUserAgent(UA)
         expect(stub.bodies[0].requested_caps).toEqual(['brand_name'])
         expect(stub.bodies[0].requested_vcaps).toEqual(['form_factor'])
+    })
+})
+
+// A server that is not the WM server (a proxy error page, a web server on the wrong port or base URI) can answer
+// HTTP 200 with a page that is not JSON. The live WM server always answers JSON, so these use the stub.
+// Every method must reject with an error that names the request, and nothing may be cached.
+describe('HTTP 200 answers that are not JSON', () => {
+    const PAGE = '<html><body>Welcome to nginx!</body></html>'
+    const notJson = (where) => new RegExp(`^${where}: .*not JSON`)
+
+    test('create rejects with a clear error, not a TypeError', async () => {
+        stub.htmlBody = PAGE
+        const error = await create().then(() => undefined, (e) => e)
+        expect(error).toBeInstanceOf(Error)
+        expect(error).not.toBeInstanceOf(TypeError)
+        expect(error.message).toMatch(notJson('GET /v2/getinfo/json'))
+    })
+
+    test('getInfo rejects', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.getInfo()).rejects.toThrow(notJson('GET /v2/getinfo/json'))
+    })
+
+    test('lookupUserAgent rejects and caches nothing', async () => {
+        const client = await create()
+        client.setCacheSize(10)
+        stub.htmlBody = PAGE
+        await expect(client.lookupUserAgent(UA)).rejects.toThrow(notJson('POST /v2/lookupuseragent/json'))
+        expect(client.getActualCacheSizes()).toEqual([0, 0])
+    })
+
+    test('lookupHeaders rejects', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.lookupHeaders({ 'User-Agent': UA })).rejects.toThrow(notJson('POST /v2/lookuprequest/json'))
+    })
+
+    test('lookupDeviceID rejects and caches nothing', async () => {
+        const client = await create()
+        client.setCacheSize(10)
+        stub.htmlBody = PAGE
+        await expect(client.lookupDeviceID('samsung_sm_s928b_ver1')).rejects.toThrow(notJson('POST /v2/lookupdeviceid/json'))
+        expect(client.getActualCacheSizes()).toEqual([0, 0])
+    })
+
+    test('getAllDeviceMakes and getAllDevicesForMake reject', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.getAllDeviceMakes()).rejects.toThrow(notJson('GET /v2/alldevices/json'))
+        await expect(client.getAllDevicesForMake('Samsung')).rejects.toThrow(notJson('GET /v2/alldevices/json'))
+    })
+
+    test('getAllOSes and getAllVersionsForOS reject', async () => {
+        const client = await create()
+        stub.htmlBody = PAGE
+        await expect(client.getAllOSes()).rejects.toThrow(notJson('GET /v2/alldeviceosversions/json'))
+        await expect(client.getAllVersionsForOS('Android')).rejects.toThrow(notJson('GET /v2/alldeviceosversions/json'))
     })
 })
 
@@ -283,6 +398,85 @@ describe('caches', () => {
         await client.getInfo()
         expect(client.uaCache.itemCount).toBe(0)
         expect(client.devIdCache.itemCount).toBe(0)
+    })
+
+    // A reload on demand and a response that arrives late can't be produced with the live server.
+    // A response from before a reload that arrives after it must not move the client back to the old ltime,
+    // must not clear the caches, and must not be cached.
+    test('a late response from before a reload is returned but changes nothing', async () => {
+        const T1 = 'Thu Oct  1 10:00:00 2026'
+        const T2 = 'Fri Oct  2 10:00:00 2026'
+        const OTHER_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+        const UA_PATH = 'POST /v2/lookupuseragent/json'
+        stub.ltime = T1
+        const client = await create()
+        client.setCacheSize(10)
+
+        const held = holdNext(UA_PATH)
+        const late = client.lookupUserAgent(UA)
+        await held.arrived // the server answered with T1, the answer is not delivered yet
+
+        stub.ltime = T2 // server reload
+        await client.getInfo()
+        expect(client.ltime).toBe(T2)
+        await client.lookupUserAgent(OTHER_UA)
+        expect(client.uaCache.itemCount).toBe(1)
+
+        held.release()
+        expect((await late).ltime).toBe(T1)
+
+        expect(client.ltime).toBe(T2) // not moved back
+        expect(client.uaCache.itemCount).toBe(1) // not cleared, and the late result not cached
+        const calls = stub.calls[UA_PATH]
+        expect((await client.lookupUserAgent(UA)).ltime).toBe(T2)
+        expect(stub.calls[UA_PATH]).toBe(calls + 1) // asked the server again
+    })
+
+    // A failed download can't be produced on demand with the live server. The calls that share it all reject,
+    // and the failure is not kept: the next call downloads again.
+    test('a failed shared list download rejects every caller, and the next call downloads again', async () => {
+        const client = await create()
+        stub.fail = true
+        const results = await Promise.allSettled([client.getAllDeviceMakes(), client.getAllDevicesForMake('Samsung')])
+        expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+        expect(stub.calls['GET /v2/alldevices/json']).toBe(1)
+
+        stub.fail = false
+        expect(await client.getAllDeviceMakes()).toEqual(['Samsung', 'Apple'])
+        expect(stub.calls['GET /v2/alldevices/json']).toBe(2)
+    })
+
+    // A reload on demand can't be produced with the live server. A list downloaded before a clear of the
+    // caches (server reload, capability change) and arriving after it must not be kept by the client.
+    test.each([
+        ['makes', 'GET /v2/alldevices/json', (c) => c.getAllDeviceMakes()],
+        ['OSes', 'GET /v2/alldeviceosversions/json', (c) => c.getAllOSes()],
+    ])('a %s list downloaded across a clear of the caches is returned but not kept', async (name, path, list) => {
+        const client = await create()
+        const held = holdNext(path)
+        const first = list(client)
+        await held.arrived
+        client.clearCaches()
+        held.release()
+        expect((await first).length).toBeGreaterThan(0)
+
+        await list(client)
+        expect(stub.calls[path]).toBe(2) // downloaded again
+    })
+
+    // Only reads the limit setCacheSize gives the user-agent cache: no server answer is involved.
+    // Integers follow the Go client (negative keeps nothing, 0 no limit); a string holding an integer is read
+    // as that number; anything else sets no limit.
+    test.each([
+        [-1, 0], [-5, 0], [0, Infinity], [100, 100],
+        ['100', 100], [' 100 ', 100], ['-1', 0], ['0', Infinity],
+        [undefined, Infinity], [null, Infinity], [NaN, Infinity], [Infinity, Infinity], [1.5, Infinity],
+        ['', Infinity], ['abc', Infinity], [true, Infinity],
+    ])('setCacheSize(%p) limits the user-agent cache to %p entries', async (size, max) => {
+        const client = await create()
+        client.setCacheSize(size)
+        expect(client.uaCache.max).toBe(max)
+        expect(client.devIdCache.max).toBe(20000)
     })
 
     test('device makes and OS versions are fetched once', async () => {

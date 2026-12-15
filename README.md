@@ -225,6 +225,9 @@ A failed request rejects with an `Error`: `error.message` starts with the reques
 `POST /v2/lookupuseragent/json: Request failed with status code 500` or
 `GET /v2/getinfo/json: connect ECONNREFUSED 127.0.0.1:8080`, and for an
 HTTP error status `error.response` holds `status`, `statusText` and `data`.
+An answer that is not JSON (for example a proxy page, or a web server on the wrong port or base URI) rejects too,
+with a message like `GET /v2/getinfo/json: the answer is not JSON (Content-Type text/html): <html>...`
+that shows the start of the answer; `error.response.data` holds all of it.
 
 ## Counting the capabilities of a device
 
@@ -247,6 +250,11 @@ const device = await client.lookupHeaders({ 'User-Agent': userAgent, 'Sec-CH-UA-
 
 ## Cache statistics
 
+`setCacheSize(n)` creates the caches: the user-agent cache holds up to `n` entries, the device ID cache up to
+20000. As in the Go client, a negative `n` keeps nothing in the user-agent cache (every user-agent lookup asks the
+server) and 0 sets no limit. A string holding an integer (`'1000'`) is read as that number; any other value
+(`undefined`, `null`, `NaN`, a fraction...) sets no limit.
+
 After `setCacheSize()`, `getCacheStats()` tells how many lookups the caches served (hits) and how many
 had to ask the server (misses), and `getActualCacheSizes()` returns the number of cached entries as
 `[deviceIdCacheSize, userAgentCacheSize]`. `resetCacheStats()` sets the counters to zero without removing
@@ -258,6 +266,22 @@ await client.lookupUserAgent(userAgent)
 await client.lookupUserAgent(userAgent)
 console.log(client.getCacheStats())   // { userAgentCacheHits: 1, userAgentCacheMisses: 1, deviceIdCacheHits: 0, ... }
 ```
+
+## Server data reload
+
+Each WM server response contains `ltime`, the time when the server loaded its WURFL data (for example
+`Thu Dec 10 08:57:48 2026`). When the client sees a later `ltime`, it clears its caches, the make/model and
+OS lists, and the cache statistics.
+
+- The client sees `ltime` only in lookups answered by the server (not from the cache) and in `getInfo()`.
+  A client whose lookups are all cache hits does not see a reload: call `getInfo()` from time to time to detect it.
+- An earlier `ltime` comes from a response that the server made before its last reload. The client ignores it
+  and does not cache that result.
+- `ltime` is in the server's local time and has no time zone: all the WM servers that one client uses must run
+  in the same time zone. With several servers, the client clears its caches once for each new load time.
+- A reload in the same second as the previous one is not detected. If the server clock goes back, the client
+  ignores reloads until the clock passes the last `ltime`.
+- If `ltime` is not in this format, any change of the value clears the caches.
 
 ## Running the tests
 
